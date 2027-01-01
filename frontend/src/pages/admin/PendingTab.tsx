@@ -1111,6 +1111,7 @@ function EditCardModal({
                 <option value="mastercard">Mastercard</option>
                 <option value="rupay">RuPay</option>
                 <option value="amex">Amex</option>
+                <option value="diners">Diners Club</option>
               </select>
             </div>
           </div>

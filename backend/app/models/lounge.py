@@ -1,0 +1,95 @@
+"""Airport / railway lounge access: programmes and versioned per-card rules.
+
+Rules are shared catalogue data (one set per card, used by every user who holds
+that card). They are never overwritten in place when a bank changes a benefit:
+the old version gets an `effective_to` date and a new version starts on
+`effective_from`. See docs/design/lounge-access.md.
+"""
+import uuid
+from datetime import datetime
+
+from sqlalchemy import JSON, Boolean, Column, Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import relationship
+
+from ..core.database import Base
+from ..core.types import UUID
+
+JSON_TYPE = JSON().with_variant(JSONB(), "postgresql")
+
+SCOPES = ("domestic_airport", "international_airport", "railway")
+PERIODS = ("month", "quarter", "year", "card_year", "lifetime")
+ACCESS_METHODS = ("card_swipe", "voucher_prebooked", "membership_card", "app_qr")
+UNLOCK_MODELS = ("none", "spend_gated", "milestone_voucher")
+CONFIDENCE_LEVELS = ("official_verified", "official_unverified", "official_conflicting", "secondary_only")
+RULE_STATUSES = ("active", "superseded", "retired")
+
+
+class LoungeProgram(Base):
+    """How you get in, independent of any card: Priority Pass, LoungeKey,
+    Mastercard's India programme, HDFC's lounge vouchers, ..."""
+    __tablename__ = "lounge_programs"
+
+    id = Column(UUID, primary_key=True, default=uuid.uuid4)
+    code = Column(String(50), unique=True, nullable=False)
+    name = Column(String(120), nullable=False)
+    access_method = Column(String(30), nullable=False)
+    how_to_use = Column(Text, nullable=True)  # shown to users, one step per line
+    lounge_finder_url = Column(String(500), nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    rules = relationship("CardLoungeRule", back_populates="program")
+
+    def __repr__(self):
+        return f"<LoungeProgram {self.code}>"
+
+
+class CardLoungeRule(Base):
+    """One version of one card's lounge entitlement for one scope."""
+    __tablename__ = "card_lounge_rules"
+
+    id = Column(UUID, primary_key=True, default=uuid.uuid4)
+    card_id = Column(UUID, ForeignKey("cards.id", ondelete="CASCADE"), nullable=False, index=True)
+    program_id = Column(UUID, ForeignKey("lounge_programs.id", ondelete="SET NULL"), nullable=True)
+    scope = Column(String(30), nullable=False)
+
+    # NULL = unlimited, 0 = the card has no lounge access in this scope
+    visits = Column(Integer, nullable=True)
+    period = Column(String(20), nullable=True)
+    # {"amount": 60000, "window": "previous_period" | "current_period" | "rolling_months",
+    #  "months": 3, "offset_day": 26, "excludes": ["rent", "fuel"]}
+    spend_condition = Column(JSON_TYPE, nullable=True)
+    unlock_model = Column(String(30), nullable=False, default="none")
+    guest_visits = Column(Integer, nullable=True)
+    guest_note = Column(Text, nullable=True)
+    addon_eligible = Column(Boolean, nullable=True)
+    lounge_set = Column(String(50), nullable=True)
+
+    effective_from = Column(Date, nullable=True)  # NULL = since before we started tracking
+    effective_to = Column(Date, nullable=True)    # exclusive; NULL = open-ended
+    status = Column(String(20), nullable=False, default="active")
+
+    # Evidence. An answer is only as good as its source.
+    confidence = Column(String(30), nullable=False)
+    # True when we can't give an answer yet (card variant unclear, sources disagree)
+    needs_check = Column(Boolean, nullable=False, default=False)
+    source_url = Column(String(500), nullable=False)
+    source_excerpt = Column(Text, nullable=False)
+    source_fetched_at = Column(DateTime, nullable=True)
+    verified_at = Column(DateTime, nullable=True)
+    verified_by = Column(UUID, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    review_due = Column(Date, nullable=True)
+    notes = Column(Text, nullable=True)  # user-facing caveat, e.g. why it needs a check
+
+    # Set on rules created by the startup seed, so a re-run never duplicates them
+    seed_key = Column(String(100), unique=True, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    card = relationship("Card")
+    program = relationship("LoungeProgram", back_populates="rules")
+
+    def __repr__(self):
+        return f"<CardLoungeRule {self.card_id} {self.scope} visits={self.visits}>"

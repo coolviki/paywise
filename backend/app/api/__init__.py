@@ -8,6 +8,7 @@ from .admin import router as admin_router
 from .restaurant_offers import router as restaurant_offers_router
 from .dineout_apps import router as dineout_apps_router
 from .mcp_keys import router as mcp_keys_router
+from .lounge import router as lounge_router, admin_router as lounge_admin_router
 
 api_router = APIRouter()
 
@@ -20,5 +21,7 @@ api_router.include_router(admin_router, prefix="/admin", tags=["Admin"])
 api_router.include_router(restaurant_offers_router, prefix="/restaurant-offers", tags=["Restaurant Offers"])
 api_router.include_router(dineout_apps_router, prefix="/dineout-apps", tags=["Dine-out Apps"])
 api_router.include_router(mcp_keys_router, prefix="/mcp-keys", tags=["Claude Connector"])
+api_router.include_router(lounge_router, prefix="/lounge", tags=["Lounge Access"])
+api_router.include_router(lounge_admin_router, prefix="/admin/lounge", tags=["Admin: Lounge Access"])
 
 __all__ = ["api_router"]

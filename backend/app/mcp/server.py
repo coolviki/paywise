@@ -32,6 +32,7 @@ from ..api.restaurant_offers import _get_provider, _get_user_enabled_platforms
 from ..services.llm_search.base import Platform
 from ..services.llm_search.platform_search import STATUS_OK, search_platforms_with_status
 from ..services.location_service import LocationService
+from ..services.lounge_service import lounge_status_for_user
 from ..services.mcp_key_service import McpKeyService
 from ..services.recommendation_service import (
     _get_category_type,
@@ -88,6 +89,13 @@ How to answer "which card should I use?":
    re-check that app alone by calling get_restaurant_offers again with platforms=[that app].
 5. Answer with the best card first, the estimated reward in rupees, and the runner-up.
    Mention validity dates for campaigns/offers. Never invent offers that no tool returned.
+
+For AIRPORT LOUNGE questions ("which card gets me into a lounge?"), call get_lounge_access
+(pass travel_date if they are flying on another day). Lead with the best `eligible` card and
+how to get in (`how_to_use`). Always state conditions: spend needed (`spend.text`), vouchers
+that must be claimed BEFORE travelling, guest charges. Say when the rule was verified
+(`verified_at`) and pass on any `warnings`. `unknown` means PayWise doesn't know yet - never
+say "no access" for it; if `notes` asks which card variant they have, ask the user.
 If the user has no cards saved, tell them to add cards at paywise.vikramkumar.org."""
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
@@ -467,3 +475,34 @@ async def get_restaurant_offers(
     if note:
         response["note"] = note + " You can call get_restaurant_offers again with just that app in `platforms`."
     return response
+
+
+@paywise_mcp.tool(annotations=READ_ONLY)
+def get_lounge_access(ctx: Context, travel_date: Optional[str] = None) -> dict:
+    """Which of the user's saved cards give free airport lounge access, best first.
+
+    Each card has a `status`: eligible (free), conditional (free only after a spend target,
+    see `spend.text`), unknown (PayWise hasn't confirmed it yet) or not_offered. `access`
+    lists each lounge type (domestic / international) with visits, how to get in, the
+    source and when it was verified.
+
+    Args:
+        travel_date: Date of travel as YYYY-MM-DD. Defaults to today. Spend-based cards
+            depend on the quarter you travel in.
+    """
+    user_id = _current_user_id(ctx)
+    travel = None
+    if travel_date:
+        try:
+            travel = date.fromisoformat(travel_date)
+        except ValueError:
+            return {"error": f"travel_date must be YYYY-MM-DD, got {travel_date!r}"}
+    db = SessionLocal()
+    try:
+        result = lounge_status_for_user(db, user_id, travel_date=travel)
+    finally:
+        db.close()
+    if not result["cards"]:
+        result["note"] = "No cards saved. Add cards at paywise.vikramkumar.org."
+    result["disclaimer"] = "Lounge rules change often. Confirm with the bank before relying on access."
+    return result

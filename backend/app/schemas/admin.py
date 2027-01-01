@@ -125,7 +125,7 @@ class CardCreate(BaseModel):
     bank_id: UUID
     name: str
     card_type: str = "credit"  # credit, debit
-    card_network: Optional[str] = None  # visa, mastercard, rupay, amex
+    card_network: Optional[str] = None  # visa, mastercard, rupay, amex, diners
     annual_fee: Optional[Decimal] = None
     reward_type: Optional[str] = None  # cashback, points, miles
     base_reward_rate: Optional[Decimal] = None

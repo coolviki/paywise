@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Menu, User, Shield, Globe } from 'lucide-react';
+import { Menu, User, Shield, Globe, Sofa, ChevronRight } from 'lucide-react';
 import { SearchBar } from '../components/search/SearchBar';
 import { PlacesList } from '../components/search/PlacesList';
 import { Loading } from '../components/common/Loading';
@@ -8,6 +8,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useLocation } from '../hooks/useLocation';
 import { useSearch } from '../hooks/useRecommendation';
 import { Merchant, User as UserType } from '../types';
+import { loungeService } from '../services/loungeService';
 
 // Popular online shopping portals in India (primary display)
 const FEATURED_PORTALS: Merchant[] = [
@@ -45,6 +46,14 @@ export function Home() {
   const { results, isLoading, search, searchNearby, clearResults } = useSearch();
   const [searchQuery, setSearchQuery] = useState('');
   const [showMenu, setShowMenu] = useState(false);
+  const [freeLounges, setFreeLounges] = useState<number | null>(null);
+
+  useEffect(() => {
+    loungeService
+      .myCards()
+      .then((r) => setFreeLounges(r.summary.eligible))
+      .catch(() => setFreeLounges(null));
+  }, []);
 
   const greeting = useMemo(() => {
     const hour = new Date().getHours();
@@ -187,6 +196,25 @@ export function Home() {
           </>
         ) : (
           <>
+            {/* Lounge access */}
+            <button
+              onClick={() => navigate('/lounge')}
+              className="w-full flex items-center gap-3 p-4 bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-primary-100 dark:border-primary-900 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-colors text-left"
+            >
+              <div className="w-10 h-10 bg-primary-100 dark:bg-primary-900/30 rounded-full flex items-center justify-center flex-shrink-0">
+                <Sofa className="w-5 h-5 text-primary-600" aria-hidden="true" />
+              </div>
+              <div className="flex-1">
+                <div className="font-medium text-gray-900 dark:text-white">Lounge access</div>
+                <div className="text-xs text-gray-500 dark:text-gray-400">
+                  {freeLounges === null
+                    ? 'Which of your cards get you into airport lounges'
+                    : `${freeLounges} ${freeLounges === 1 ? 'card gets' : 'cards get'} you in free`}
+                </div>
+              </div>
+              <ChevronRight className="w-5 h-5 text-gray-400" aria-hidden="true" />
+            </button>
+
             {/* Popular Online Portals - Single Row */}
             <div>
               <div className="flex items-center gap-2 mb-3">

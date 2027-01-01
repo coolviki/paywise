@@ -7,11 +7,14 @@ from starlette.routing import Route
 
 from .api import api_router
 from .core.config import settings
-from .core.database import engine, Base
+from .core.database import engine, Base, SessionLocal
 from .mcp.server import McpBearerAuth, paywise_mcp
+from .services.lounge_seed import run_lounge_seed
 
 # Create database tables
 Base.metadata.create_all(bind=engine)
+# Starter lounge programmes and rules (only inserts what's missing)
+run_lounge_seed(SessionLocal)
 
 # Building the MCP app also creates its session manager, which must run
 # for the lifetime of the server.
