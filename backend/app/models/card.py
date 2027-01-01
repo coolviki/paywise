@@ -33,7 +33,7 @@ class Card(Base):
     bank_id = Column(UUID, ForeignKey("banks.id"), nullable=False)
     name = Column(String(255), nullable=False)
     card_type = Column(String(50), nullable=False)  # 'credit', 'debit'
-    card_network = Column(String(50), nullable=True)  # 'visa', 'mastercard', 'rupay', 'amex'
+    card_network = Column(String(50), nullable=True)  # 'visa', 'mastercard', 'rupay', 'amex', 'diners'
     annual_fee = Column(Numeric(10, 2), nullable=True)
     reward_type = Column(String(50), nullable=True)  # 'cashback', 'points', 'miles'
     base_reward_rate = Column(Numeric(5, 2), nullable=True)

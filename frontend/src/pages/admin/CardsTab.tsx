@@ -238,6 +238,7 @@ export function CardsTab() {
                 <option value="mastercard">Mastercard</option>
                 <option value="rupay">RuPay</option>
                 <option value="amex">American Express</option>
+                <option value="diners">Diners Club</option>
               </select>
             </div>
             <div>
@@ -351,6 +352,7 @@ export function CardsTab() {
                           <option value="mastercard">Mastercard</option>
                           <option value="rupay">RuPay</option>
                           <option value="amex">Amex</option>
+                          <option value="diners">Diners Club</option>
                         </select>
                       </td>
                       <td className="px-4 py-3">

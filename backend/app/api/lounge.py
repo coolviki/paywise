@@ -1,0 +1,265 @@
+"""Lounge access: the signed-in user's cards, plus admin curation of the shared rules."""
+from datetime import date, datetime, timedelta
+from typing import List, Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
+
+from ..core.database import get_db
+from ..core.security import get_current_admin, get_current_user
+from ..models.card import Card, PaymentMethod
+from ..models.lounge import CardLoungeRule, LoungeProgram
+from ..models.user import User
+from ..schemas.lounge import (
+    LoungeCoverageItem,
+    LoungeProgramBase,
+    LoungeProgramResponse,
+    LoungeRuleCreate,
+    LoungeRuleFields,
+    LoungeRuleResponse,
+    LoungeRuleSupersede,
+)
+from ..services.lounge_service import evaluate_card, in_force, lounge_status_for_user
+
+router = APIRouter()
+admin_router = APIRouter()
+
+REVIEW_INTERVAL = timedelta(days=90)
+
+
+@router.get("/my-cards")
+async def my_cards_lounge_access(
+    travel_date: Optional[date] = Query(None, description="Defaults to today"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Lounge access for each of the signed-in user's cards, best first."""
+    return lounge_status_for_user(db, current_user.id, travel_date=travel_date)
+
+
+# ----------------------------------------------------------------- admin
+
+def _rule_values(body: LoungeRuleFields) -> dict:
+    values = body.model_dump()
+    values["source_url"] = str(body.source_url)
+    if body.spend_condition:
+        values["spend_condition"] = body.spend_condition.model_dump(exclude_none=True)
+    return values
+
+
+def _check_program(db: Session, program_id: Optional[UUID]):
+    if program_id and not db.get(LoungeProgram, program_id):
+        raise HTTPException(status_code=422, detail="Unknown lounge programme")
+
+
+def _get_rule(db: Session, rule_id: UUID) -> CardLoungeRule:
+    rule = db.get(CardLoungeRule, rule_id)
+    if not rule:
+        raise HTTPException(status_code=404, detail="Rule not found")
+    return rule
+
+
+def _overlaps(a_from, a_to, b_from, b_to) -> bool:
+    """Do two [from, to) date ranges overlap? None means open-ended."""
+    return (a_to is None or b_from is None or b_from < a_to) and (b_to is None or a_from is None or a_from < b_to)
+
+
+def _reject_overlap(db: Session, card_id, scope: str, eff_from, eff_to, ignore_id=None):
+    """One rule per card, scope and date: two would make the answer depend on row order."""
+    query = db.query(CardLoungeRule).filter(
+        CardLoungeRule.card_id == card_id, CardLoungeRule.scope == scope, CardLoungeRule.status != "retired")
+    for other in query:
+        if other.id != ignore_id and _overlaps(eff_from, eff_to, other.effective_from, other.effective_to):
+            raise HTTPException(
+                status_code=409,
+                detail="This card already has a rule for that lounge type and dates. Edit it, "
+                       "or use \"Bank changed it\" to add a new version from a later date.",
+            )
+
+
+def _stamp_verified(rule: CardLoungeRule, admin: User):
+    rule.verified_at = datetime.utcnow()
+    rule.verified_by = admin.id
+    if rule.review_due is None or rule.review_due <= date.today():
+        rule.review_due = date.today() + REVIEW_INTERVAL
+
+
+@admin_router.get("/programs", response_model=List[LoungeProgramResponse])
+async def list_programs(db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    return db.query(LoungeProgram).order_by(LoungeProgram.name).all()
+
+
+@admin_router.post("/programs", response_model=LoungeProgramResponse, status_code=status.HTTP_201_CREATED)
+async def create_program(body: LoungeProgramBase, db: Session = Depends(get_db),
+                         admin: User = Depends(get_current_admin)):
+    if db.query(LoungeProgram).filter(LoungeProgram.code == body.code).first():
+        raise HTTPException(status_code=409, detail="A programme with this code already exists")
+    values = body.model_dump()
+    values["lounge_finder_url"] = str(body.lounge_finder_url) if body.lounge_finder_url else None
+    program = LoungeProgram(**values)
+    db.add(program)
+    db.commit()
+    db.refresh(program)
+    return program
+
+
+@admin_router.get("/rules", response_model=List[LoungeRuleResponse])
+async def list_rules(
+    card_id: Optional[UUID] = None,
+    include_retired: bool = False,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    query = db.query(CardLoungeRule)
+    if card_id:
+        query = query.filter(CardLoungeRule.card_id == card_id)
+    if not include_retired:
+        query = query.filter(CardLoungeRule.status != "retired")
+    return query.order_by(CardLoungeRule.scope, CardLoungeRule.effective_from.nullsfirst()).all()
+
+
+@admin_router.post("/rules", response_model=LoungeRuleResponse, status_code=status.HTTP_201_CREATED)
+async def create_rule(body: LoungeRuleCreate, db: Session = Depends(get_db),
+                      admin: User = Depends(get_current_admin)):
+    if not db.get(Card, body.card_id):
+        raise HTTPException(status_code=404, detail="Card not found")
+    _check_program(db, body.program_id)
+    _reject_overlap(db, body.card_id, body.scope, body.effective_from, body.effective_to)
+    rule = CardLoungeRule(**_rule_values(body))
+    _stamp_verified(rule, admin)
+    db.add(rule)
+    db.commit()
+    db.refresh(rule)
+    return rule
+
+
+@admin_router.put("/rules/{rule_id}", response_model=LoungeRuleResponse)
+async def correct_rule(rule_id: UUID, body: LoungeRuleFields, db: Session = Depends(get_db),
+                       admin: User = Depends(get_current_admin)):
+    """Fix a mistake in a rule. When the bank changes a benefit, supersede instead."""
+    rule = _get_rule(db, rule_id)
+    _check_program(db, body.program_id)
+    _reject_overlap(db, rule.card_id, body.scope, body.effective_from, body.effective_to, ignore_id=rule.id)
+    for key, value in _rule_values(body).items():
+        setattr(rule, key, value)
+    _stamp_verified(rule, admin)
+    db.commit()
+    db.refresh(rule)
+    return rule
+
+
+@admin_router.post("/rules/{rule_id}/supersede", response_model=LoungeRuleResponse,
+                   status_code=status.HTTP_201_CREATED)
+async def supersede_rule(rule_id: UUID, body: LoungeRuleSupersede, db: Session = Depends(get_db),
+                         admin: User = Depends(get_current_admin)):
+    """The bank changed the benefit: end the old version and start a new one, keeping history."""
+    old = _get_rule(db, rule_id)
+    if old.status == "retired":
+        raise HTTPException(status_code=409, detail="This rule is retired")
+    if old.effective_from and body.effective_from <= old.effective_from:
+        raise HTTPException(status_code=422, detail="The new version must start after the current one")
+    if body.scope != old.scope:
+        raise HTTPException(status_code=422, detail="A new version must keep the same scope")
+    _check_program(db, body.program_id)
+
+    if old.effective_to and body.effective_from >= old.effective_to:
+        raise HTTPException(status_code=409, detail="This version has already ended; add a new rule instead")
+    _reject_overlap(db, old.card_id, body.scope, body.effective_from, body.effective_to, ignore_id=old.id)
+    old.effective_to = body.effective_from
+    old.status = "superseded"
+    new = CardLoungeRule(card_id=old.card_id, **_rule_values(body))
+    _stamp_verified(new, admin)
+    db.add(new)
+    db.commit()
+    db.refresh(new)
+    return new
+
+
+@admin_router.post("/rules/{rule_id}/verify", response_model=LoungeRuleResponse)
+async def verify_rule(rule_id: UUID, db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    """Re-checked against the source and still correct."""
+    rule = _get_rule(db, rule_id)
+    rule.verified_at = datetime.utcnow()
+    rule.verified_by = admin.id
+    rule.review_due = date.today() + REVIEW_INTERVAL
+    db.commit()
+    db.refresh(rule)
+    return rule
+
+
+@admin_router.delete("/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def retire_rule(rule_id: UUID, db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    """Retire a rule entered by mistake. It stays in the history but never applies."""
+    rule = _get_rule(db, rule_id)
+    rule.status = "retired"
+    db.commit()
+
+
+def _coverage_state(rules: List[CardLoungeRule], today: date) -> str:
+    current = [r for r in rules if in_force(r, today)]
+    if not current:
+        return "not_checked"
+    if any(r.needs_check or r.confidence == "secondary_only" for r in current):
+        return "needs_check"
+    if any(r.confidence == "official_conflicting" for r in current):
+        return "conflicting"
+    if any(r.review_due and r.review_due < today for r in current):
+        return "review_overdue"
+    return "checked"
+
+
+@admin_router.get("/coverage", response_model=List[LoungeCoverageItem])
+async def coverage(
+    include_unheld: bool = False,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Cards ranked by how many users hold them, with whether their lounge rules are in
+    place. Work the list from the top: each fix helps every holder."""
+    holders = dict(
+        db.query(PaymentMethod.card_id, func.count(func.distinct(PaymentMethod.user_id)))
+        .filter(PaymentMethod.is_active == True, PaymentMethod.card_id.isnot(None))  # noqa: E712
+        .group_by(PaymentMethod.card_id)
+        .all()
+    )
+    cards_query = db.query(Card).options(joinedload(Card.bank)).filter(Card.is_active == True)  # noqa: E712
+    if not include_unheld:
+        if not holders:
+            return []
+        cards_query = cards_query.filter(Card.id.in_(list(holders)))
+    cards = cards_query.all()
+
+    rules_by_card = {}
+    for r in db.query(CardLoungeRule).filter(CardLoungeRule.status != "retired").all():
+        rules_by_card.setdefault(r.card_id, []).append(r)
+
+    today = date.today()
+    items = []
+    for card in cards:
+        rules = rules_by_card.get(card.id, [])
+        dues = [r.review_due for r in rules if r.review_due and in_force(r, today)]
+        items.append(LoungeCoverageItem(
+            card_id=card.id, card_name=card.name, bank=card.bank.name if card.bank else None,
+            network=card.card_network, holders=holders.get(card.id, 0), rules=len(rules),
+            state=_coverage_state(rules, today), review_due=min(dues) if dues else None,
+        ))
+    order = {"not_checked": 0, "needs_check": 1, "conflicting": 2, "review_overdue": 3, "checked": 4}
+    return sorted(items, key=lambda i: (-i.holders, order[i.state], i.card_name))
+
+
+@admin_router.get("/cards/{card_id}/preview")
+async def preview_card(
+    card_id: UUID,
+    travel_date: Optional[date] = None,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """What a user holding this card would see."""
+    card = db.query(Card).options(joinedload(Card.bank)).filter(Card.id == card_id).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Card not found")
+    rules = (db.query(CardLoungeRule).options(joinedload(CardLoungeRule.program))
+             .filter(CardLoungeRule.card_id == card_id, CardLoungeRule.status != "retired").all())
+    return evaluate_card(card, rules, date.today(), travel_date)

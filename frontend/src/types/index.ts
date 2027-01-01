@@ -22,7 +22,7 @@ export interface Card {
   bank_id: string;
   name: string;
   card_type: 'credit' | 'debit';
-  card_network?: 'visa' | 'mastercard' | 'rupay' | 'amex';
+  card_network?: 'visa' | 'mastercard' | 'rupay' | 'amex' | 'diners';
   annual_fee?: number;
   reward_type?: 'cashback' | 'points' | 'miles';
   base_reward_rate?: number;
@@ -350,4 +350,102 @@ export interface McpKey {
 
 export interface McpKeyCreated extends McpKey {
   api_key: string; // shown only once
+}
+
+// Lounge access
+export type LoungeStatus = 'eligible' | 'conditional' | 'unknown' | 'not_offered';
+export type LoungeScope = 'domestic_airport' | 'international_airport' | 'railway';
+
+export interface LoungeSpend {
+  amount: number;
+  window_start: string | null;
+  window_end: string | null;
+  excludes: string[];
+  text: string;
+}
+
+export interface LoungeAccessItem {
+  scope: LoungeScope;
+  scope_label: string;
+  status: LoungeStatus;
+  program: string | null;
+  program_name: string | null;
+  access_method: string | null;
+  how_to_use: string[];
+  visits: number | null;
+  period: string | null;
+  visits_label: string | null;
+  guest_visits: number | null;
+  guest_note: string | null;
+  notes: string | null;
+  confidence: string;
+  effective_from: string | null;
+  verified_at: string | null;
+  source_url: string;
+  spend?: LoungeSpend;
+}
+
+export interface LoungeCardResult {
+  card_id: string;
+  card_name: string;
+  bank: string | null;
+  network: string | null;
+  checked: boolean;
+  status: LoungeStatus;
+  headline: string;
+  access: LoungeAccessItem[];
+  warnings: string[];
+}
+
+export interface LoungeMyCards {
+  as_of: string;
+  travel_date: string;
+  summary: Record<LoungeStatus, number>;
+  cards: LoungeCardResult[];
+}
+
+export interface LoungeProgram {
+  id: string;
+  code: string;
+  name: string;
+  access_method: string;
+  how_to_use: string | null;
+  lounge_finder_url: string | null;
+  is_active: boolean;
+}
+
+export interface LoungeRule {
+  id: string;
+  card_id: string;
+  program_id: string | null;
+  scope: LoungeScope;
+  visits: number | null;
+  period: string | null;
+  spend_condition: { amount: number; window: string; months?: number; offset_day?: number; excludes?: string[] } | null;
+  unlock_model: string;
+  guest_visits: number | null;
+  guest_note: string | null;
+  lounge_set: string | null;
+  effective_from: string | null;
+  effective_to: string | null;
+  status: 'active' | 'superseded' | 'retired';
+  confidence: string;
+  needs_check: boolean;
+  source_url: string;
+  source_excerpt: string;
+  verified_at: string | null;
+  review_due: string | null;
+  notes: string | null;
+  seed_key: string | null;
+}
+
+export interface LoungeCoverageItem {
+  card_id: string;
+  card_name: string;
+  bank: string | null;
+  network: string | null;
+  holders: number;
+  rules: number;
+  state: 'checked' | 'needs_check' | 'conflicting' | 'review_overdue' | 'not_checked';
+  review_due: string | null;
 }

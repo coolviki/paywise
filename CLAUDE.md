@@ -194,9 +194,49 @@ The scraper includes logic to detect duplicate cards (e.g., "ICICI Coral" vs "IC
 - `POST /admin/cards/merge` - Merge duplicates
 - `POST /admin/cards/auto-dedupe` - Auto-merge all duplicates
 
+## Lounge Access
+
+Tells each signed-in user which of their saved cards get them into airport lounges.
+Full design (phases 1–5, data model, refresh policy): `docs/design/lounge-access.md`.
+**Phase 1 is live:** rules + evaluator + `/lounge` page + admin tab + MCP tool.
+
+**Files:**
+- `backend/app/models/lounge.py` - `LoungeProgram` (how you get in: Mastercard/Visa
+  programmes, LoungeKey, HDFC vouchers, ...) and `CardLoungeRule` (one *version* of a card's
+  entitlement per scope: visits, period, spend condition, `effective_from/to`, source URL +
+  verbatim quote, confidence, `needs_check`, `review_due`)
+- `backend/app/services/lounge_service.py` - pure evaluator: rules + dates → `eligible` /
+  `conditional` (spend-gated) / `unknown` / `not_offered`, with headline, how-to-use, warnings
+- `backend/app/services/lounge_seed.py` - researched starter rules, inserted on startup if
+  missing (`seed_key`, never overwrites admin edits); also fixes HDFC Diners cards' network
+- `backend/app/api/lounge.py` - `GET /api/lounge/my-cards`; admin `/api/admin/lounge/*`
+  (coverage, rules CRUD, supersede, verify, retire, preview)
+- MCP tool `get_lounge_access` in `backend/app/mcp/server.py`
+- Frontend: `pages/LoungeAccess.tsx` (`/lounge`, tile on Home), `pages/admin/LoungeTab.tsx`
+
+**Rules of the road:**
+- Rules are shared by every holder of a card; user input never changes them.
+- When a bank changes a benefit, *supersede* the rule (keeps history, old version ends on the
+  new one's start date). Use Edit only to fix mistakes. Overlapping rules for the same card,
+  scope and dates are rejected (409).
+- `unknown` is never shown as "no access". Unchecked cards say so.
+- Every rule needs a source URL and a quote from it.
+
 ---
 
 ## API Endpoints
+
+### Lounge Access
+
+```
+GET  /api/lounge/my-cards?travel_date=YYYY-MM-DD
+GET  /api/admin/lounge/coverage            # cards ranked by holders, rule state
+GET|POST /api/admin/lounge/rules           # list / create
+PUT  /api/admin/lounge/rules/{id}          # fix a mistake
+POST /api/admin/lounge/rules/{id}/supersede  # bank changed it: new version
+POST /api/admin/lounge/rules/{id}/verify
+DELETE /api/admin/lounge/rules/{id}        # retire
+```
 
 ### Restaurant Offers
 
