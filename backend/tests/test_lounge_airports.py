@@ -80,7 +80,7 @@ def test_acceptance_links_to_programmes_and_bank_lists(db, lounge):
 
 
 def test_premium_card_and_rule_are_added(db, lounge):
-    assert lounge["seeded"]["cards"] == 1
+    assert lounge["seeded"]["cards"] == 2  # IndianOil Axis Premium + Tata Neu Infinity
     rule = db.query(CardLoungeRule).filter_by(seed_key="axis-indianoil-premium-domestic").one()
     assert (rule.visits, rule.period, rule.lounge_set) == (2, "quarter", "axis_set_b")
     assert rule.spend_condition == {"amount": 50000, "window": "previous_calendar_months", "months": 3}
@@ -102,6 +102,40 @@ def test_seed_updates_skip_rules_an_admin_reviewed(db, lounge):
     assert diners.lounge_set == "hdfc_diners_privilege"
     assert indianoil.notes == "Edited by admin"
     assert set(SEED_UPDATES) >= {"axis-indianoil-none"}
+
+
+def test_tata_neu_infinity_card_rules_and_benefits(db, client, lounge):
+    from app.models import Brand, Card, CardEcosystemBenefit
+    generic = db.query(Card).filter_by(name="Tata Neu HDFC Bank Credit Card").one()
+    infinity = db.query(Card).filter_by(name="Tata Neu Infinity HDFC Bank Credit Card").one()
+    assert infinity.bank_id == generic.bank_id
+
+    # A user switches from the generic card to Infinity
+    u = User(email="neu@example.com", name="Neu", auth_provider="google")
+    db.add(u)
+    db.flush()
+    db.add(PaymentMethod(user_id=u.id, card_id=infinity.id, bank_id=infinity.bank_id,
+                         payment_type="credit_card", is_active=True))
+    db.commit()
+    card = client.get("/api/lounge/my-cards", params={"travel_date": "2027-01-15"},
+                      headers=jwt_headers(u)).json()["cards"][0]
+    assert card["status"] == "conditional"
+    assert card["headline"] == "Free if you spent ₹50,000 between 1 Oct 2026 and 31 Dec 2026"
+    by_scope = {a["scope"]: a for a in card["access"]}
+    assert by_scope["domestic_airport"]["visits_label"] == "2 per quarter"
+    assert by_scope["international_airport"]["status"] == "unknown"
+
+    # Brand benefits are copied when the seed creates the card
+    brand = Brand(name="Tata Group", code="tata")
+    db.add(brand)
+    db.flush()
+    db.delete(infinity)
+    db.add(CardEcosystemBenefit(card_id=generic.id, brand_id=brand.id, benefit_rate=5,
+                                benefit_type="neucoins", description="5% NeuCoins", is_active=True))
+    db.commit()
+    assert seed_lounge_data(db)["cards"] == 1
+    recreated = db.query(Card).filter_by(name="Tata Neu Infinity HDFC Bank Credit Card").one()
+    assert [(b.benefit_type, float(b.benefit_rate)) for b in recreated.ecosystem_benefits] == [("neucoins", 5.0)]
 
 
 def test_previous_calendar_months_window():

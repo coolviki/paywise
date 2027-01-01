@@ -67,6 +67,7 @@ def seed_cards(db: Session, banks: dict):
         {"bank_code": "hdfc", "name": "Swiggy HDFC Bank Credit Card", "card_type": "credit", "card_network": "visa", "annual_fee": 500, "reward_type": "cashback", "base_reward_rate": 1.0},
         {"bank_code": "hdfc", "name": "6E Rewards XL IndiGo HDFC Bank Credit Card", "card_type": "credit", "card_network": "visa", "annual_fee": 1500, "reward_type": "miles", "base_reward_rate": 1.5},
         {"bank_code": "hdfc", "name": "Tata Neu HDFC Bank Credit Card", "card_type": "credit", "card_network": "visa", "annual_fee": 499, "reward_type": "points", "base_reward_rate": 1.5},
+        {"bank_code": "hdfc", "name": "Tata Neu Infinity HDFC Bank Credit Card", "card_type": "credit", "card_network": None, "annual_fee": 1499, "reward_type": "points", "base_reward_rate": 1.5},
         {"bank_code": "hdfc", "name": "HDFC IndianOil Credit Card", "card_type": "credit", "card_network": "visa", "annual_fee": 500, "reward_type": "points", "base_reward_rate": 2.5},
         {"bank_code": "hdfc", "name": "HDFC Shoppers Stop Credit Card", "card_type": "credit", "card_network": "visa", "annual_fee": 500, "reward_type": "points", "base_reward_rate": 1.5},
         {"bank_code": "hdfc", "name": "HDFC UPI RuPay Credit Card", "card_type": "credit", "card_network": "rupay", "annual_fee": 0, "reward_type": "cashback", "base_reward_rate": 1.0},
@@ -589,6 +590,14 @@ def seed_brands(db: Session, cards: dict):
         # ========== TATA GROUP ==========
         {
             "card_name": "Tata Neu HDFC Bank Credit Card",
+            "bank_code": "hdfc",
+            "brand_code": "tata",
+            "benefit_rate": 5.0,
+            "benefit_type": "neucoins",
+            "description": "5% NeuCoins on Tata properties (Westside, Croma, BigBasket, Taj, Tanishq)",
+        },
+        {
+            "card_name": "Tata Neu Infinity HDFC Bank Credit Card",
             "bank_code": "hdfc",
             "brand_code": "tata",
             "benefit_rate": 5.0,
