@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Bot, Play, RefreshCw, CheckCircle, XCircle, AlertCircle, Clock, Copy, Trash2, Merge } from 'lucide-react';
 import { Button } from '../../components/common/Button';
 import { Card } from '../../components/common/Card';
-import { ScraperStatus, DuplicateCardsResponse } from '../../types';
+import { ScraperStatus, DuplicateCardsResponse, ScraperRunDetail } from '../../types';
 import * as adminService from '../../services/adminService';
 
 export function ScraperTab() {
@@ -317,6 +317,8 @@ export function ScraperTab() {
         </div>
       </Card>
 
+      {status?.latest_run && <LatestRun run={status.latest_run} />}
+
       {/* Bank Cards */}
       <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-4">
         <BankCard
@@ -595,6 +597,99 @@ function BankCard({
         </div>
       </div>
       <p className="text-sm text-gray-600 dark:text-gray-300">{description}</p>
+    </Card>
+  );
+}
+
+const OUTCOME_STYLE: Record<string, string> = {
+  ok: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
+  not_found: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+  blocked: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+  robots_disallowed: 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200',
+  error: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+  timeout: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+};
+
+function LatestRun({ run }: { run: ScraperRunDetail }) {
+  // Banks we could read first, then the ones to check by hand; alphabetical within each
+  const banks = Object.entries(run.banks).sort(
+    ([, a], [, b]) => Number(!!a.check_by_hand) - Number(!!b.check_by_hand) || a.bank.localeCompare(b.bank),
+  );
+  const byHand = banks.filter(([, b]) => b.check_by_hand);
+  return (
+    <Card className="p-6 space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Latest run by bank</h2>
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          {run.status} · started {new Date(run.started_at).toLocaleString()}. Card pages are found in each bank's
+          sitemap; changed pages are read by AI, and only benefits quoted word for word from the page are queued.
+        </p>
+      </div>
+
+      {byHand.length > 0 && (
+        <div className="p-4 bg-amber-50 dark:bg-amber-900/20 rounded-lg">
+          <h3 className="text-sm font-medium text-amber-900 dark:text-amber-200 mb-2">
+            Check these banks by hand ({byHand.length})
+          </h3>
+          <ul className="text-sm text-amber-900 dark:text-amber-200 space-y-1">
+            {byHand.map(([code, b]) => <li key={code}><b>{b.bank}:</b> {b.check_by_hand}</li>)}
+          </ul>
+        </div>
+      )}
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-left text-xs text-gray-500 dark:text-gray-400">
+            <tr>
+              <th className="py-2 pr-3 font-medium">Bank</th>
+              <th className="py-2 px-2 font-medium">Pages found</th>
+              <th className="py-2 px-2 font-medium">Read OK</th>
+              <th className="py-2 px-2 font-medium">404 / blocked / failed</th>
+              <th className="py-2 px-2 font-medium">Unchanged</th>
+              <th className="py-2 px-2 font-medium">Proposed / rejected</th>
+              <th className="py-2 px-2 font-medium">Cards with no page</th>
+            </tr>
+          </thead>
+          <tbody>
+            {banks.map(([code, b]) => (
+              <tr key={code} className="border-t border-gray-100 dark:border-gray-700 text-gray-800 dark:text-gray-200">
+                <td className="py-2 pr-3 font-medium">{b.bank}</td>
+                <td className="py-2 px-2">{b.check_by_hand && b.product_pages === undefined ? '—' : b.product_pages ?? 0}</td>
+                <td className="py-2 px-2">{b.ok} / {b.pages}</td>
+                <td className="py-2 px-2">{b.not_found} / {b.blocked} / {b.failed}</td>
+                <td className="py-2 px-2">{b.unchanged}</td>
+                <td className="py-2 px-2">{b.proposed} / {b.rejected}</td>
+                <td className="py-2 px-2" title={b.cards_without_page.join(', ')}>{b.cards_without_page.length}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {banks.filter(([, b]) => b.pages > 0).map(([code, b]) => (
+        <details key={code} className="border border-gray-100 dark:border-gray-700 rounded-lg">
+          <summary className="cursor-pointer px-4 py-2 text-sm font-medium text-gray-900 dark:text-white">
+            {b.bank}: {b.pages} pages
+          </summary>
+          <ul className="px-4 pb-3 space-y-2">
+            {run.pages.filter((p) => p.bank === code).map((p) => (
+              <li key={p.url} className="text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${OUTCOME_STYLE[p.outcome] ?? ''}`}>
+                    {p.outcome}{p.http_status ? ` ${p.http_status}` : ''}
+                  </span>
+                  <span className="font-medium text-gray-900 dark:text-white">{p.card_name}</span>
+                  {p.changed === false && <span className="text-xs text-gray-500">unchanged</span>}
+                  {!!p.proposed && <span className="text-xs text-green-700">{p.proposed} proposed</span>}
+                  {!!p.rejected && <span className="text-xs text-red-700">{p.rejected} rejected</span>}
+                </div>
+                <a href={p.url} target="_blank" rel="noreferrer" className="text-xs text-primary-600 break-all">{p.url}</a>
+                {p.error && <p className="text-xs text-gray-600 dark:text-gray-400">{p.error}</p>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
     </Card>
   );
 }

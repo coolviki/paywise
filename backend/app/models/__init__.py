@@ -6,6 +6,7 @@ from .pending import PendingEcosystemChange, PendingBrandChange, PendingCardChan
 from .campaign import Campaign, PendingCampaign
 from .mcp_key import McpApiKey
 from .lounge import LoungeProgram, CardLoungeRule, Airport, Lounge, LoungeAcceptance
+from .scraper_log import ScraperRun, ScraperPageResult, ScraperPageSnapshot
 
 __all__ = [
     "User",
@@ -34,4 +35,7 @@ __all__ = [
     "Airport",
     "Lounge",
     "LoungeAcceptance",
+    "ScraperRun",
+    "ScraperPageResult",
+    "ScraperPageSnapshot",
 ]

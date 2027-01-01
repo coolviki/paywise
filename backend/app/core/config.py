@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     # Gemini
     gemini_api_key: Optional[str] = None
     llm_model: str = "gemini-2.0-flash"
+    # Model the card-benefit scraper uses to read bank pages
+    scraper_llm_model: str = "gemini-2.5-flash"
 
     # LLM Search providers (for restaurant offers)
     llm_search_provider: str = "perplexity"  # "perplexity" or "tavily"

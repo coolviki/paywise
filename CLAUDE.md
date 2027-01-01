@@ -145,22 +145,36 @@ GEMINI_API_KEY=xxx  # Required for Tavily
 
 ### Overview
 
-Scrapes credit card benefits from bank websites and creates pending changes for admin approval.
+Finds each bank's credit-card pages, reads the ones that changed, and queues brand-specific
+benefits as pending changes for admin approval. Nothing goes live without approval.
 
 **Location:** `backend/app/services/scraper/`
 
-### Supported Banks
+| File | Job |
+|------|-----|
+| `sources.py` | Per bank: sitemaps + product-page URL pattern, or a `manual_reason` ("check by hand") |
+| `discovery.py` | Reads the sitemaps, keeps product pages, matches each page to a catalogue card (ties, e.g. generic "Tata Neu" vs Plus/Infinity pages, are skipped, not guessed) |
+| `fetcher.py` | Honest `PayWiseBot` user agent, robots.txt, 1s per-host delay; classifies every fetch: `ok`, `not_found`, `blocked`, `robots_disallowed`, `error`, `timeout` |
+| `extractor.py` | Page text → Gemini (`SCRAPER_LLM_MODEL`, default `gemini-2.5-flash`) → proposals; **a proposal is kept only if its quote is word for word on the page and contains the rate** |
+| `service.py` | Runs it all, records `ScraperRun` / `ScraperPageResult`, skips AI for pages whose text hasn't changed (`ScraperPageSnapshot`), feeds the approval queue |
 
-| Bank | Scraper | Cards Tracked |
-|------|---------|---------------|
-| HDFC | `hdfc.py` | Infinia, Regalia, Diners Club, Tata Neu, Swiggy, etc. |
-| ICICI | `icici.py` | Amazon Pay, Emeralde, Sapphiro, Coral, etc. |
-| SBI | `sbi.py` | SimplyCLICK, Ola Money, BPCL, IRCTC, etc. |
+**Rules of the road:**
+- Don't try to get past bot protection (no disguised user agents, no proxies). A site that
+  refuses us is shown to admins as "check by hand".
+- No hardcoded or made-up benefits/campaigns: the old per-bank scrapers (with fallback data and
+  invented "festive" campaigns) were removed.
+- Admin → Scraper shows the latest run per bank and per page (status code, changed, proposed,
+  rejected with the reason).
+
+**Status (Jan 2027, from a home connection):** HDFC, ICICI, IDFC, RBL, HSBC, Federal readable via
+sitemaps. Check by hand: SBI, Kotak, Amex (no usable sitemap), Axis (406), IndusInd (406),
+AU (403), Bank of Baroda (captcha), Yes Bank (timeout). Railway's data-centre IPs may be
+refused more often; the latest run in Admin → Scraper shows what production gets.
 
 ### Data Types Scraped
 
-1. **Benefits** (`ScrapedBenefit`) - Permanent card benefits at specific brands
-2. **Campaigns** (`ScrapedCampaign`) - Time-bound promotional offers
+1. **Benefits** (`ScrapedBenefit`) - Brand-specific card benefits, with the page quote as description
+2. **Campaigns** (`ScrapedCampaign`) - Time-bound offers (the approval flow exists; no source currently produces them)
 
 ### Approval Workflow
 

@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from uuid import UUID
 
-from ..core.database import get_db
+from ..core.database import SessionLocal, get_db
 from ..core.security import get_current_admin
 from ..models.user import User
 from ..models.merchant import Brand, BrandKeyword
@@ -570,10 +570,13 @@ async def delete_card(
 # SCRAPER ENDPOINTS
 # ============================================
 
-def run_scraper_background(db: Session, bank: Optional[str] = None):
-    """Background task to run the scraper."""
-    service = ScraperService(db)
-    service.run_sync(bank)
+def run_scraper_background(bank: Optional[str] = None):
+    """Background task to run the scraper, with its own session (the request's is closed by then)."""
+    db = SessionLocal()
+    try:
+        ScraperService(db).run_sync(bank)
+    finally:
+        db.close()
 
 
 @router.post("/scraper/run")
@@ -587,24 +590,25 @@ async def run_scraper(
     Trigger the scraper to fetch card benefits from bank websites.
 
     Args:
-        bank: Optional bank to scrape (hdfc, icici, sbi). If not provided, scrapes all.
+        bank: Optional bank code (hdfc, icici, axis, ...). If not provided, runs all banks.
     """
     status_info = ScraperService.get_status()
     if status_info["is_running"]:
         raise HTTPException(status_code=400, detail="Scraper is already running")
 
     # Run in background
-    background_tasks.add_task(run_scraper_background, db, bank)
+    background_tasks.add_task(run_scraper_background, bank)
 
     return {"message": f"Scraper started for {'all banks' if not bank else bank.upper()}"}
 
 
 @router.get("/scraper/status")
 async def get_scraper_status(
+    db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
-    """Get the current scraper status."""
-    return ScraperService.get_status()
+    """Get the current scraper status, including what the latest run found per bank and page."""
+    return ScraperService.get_status(db)
 
 
 # ============================================

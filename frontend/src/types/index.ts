@@ -210,6 +210,44 @@ export interface ScraperStatus {
   brands_created: number;
   cards_created: number;
   errors: string[];
+  latest_run?: ScraperRunDetail | null;
+}
+
+export interface ScraperBankSummary {
+  bank: string;
+  product_pages?: number;
+  pages: number;
+  ok: number;
+  not_found: number;
+  blocked: number;
+  failed: number;
+  unchanged: number;
+  proposed: number;
+  rejected: number;
+  cards_without_page: string[];
+  check_by_hand: string | null;
+}
+
+export interface ScraperPageDetail {
+  bank: string;
+  card_name: string | null;
+  url: string;
+  outcome: 'ok' | 'not_found' | 'blocked' | 'robots_disallowed' | 'error' | 'timeout';
+  http_status: number | null;
+  changed: boolean | null;
+  proposed: number | null;
+  rejected: number | null;
+  error: string | null;
+}
+
+export interface ScraperRunDetail {
+  id: string;
+  status: 'running' | 'completed' | 'failed';
+  bank: string | null;
+  started_at: string;
+  finished_at: string | null;
+  banks: Record<string, ScraperBankSummary>;
+  pages: ScraperPageDetail[];
 }
 
 export interface DuplicateCardGroup {
