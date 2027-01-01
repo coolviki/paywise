@@ -145,6 +145,20 @@ def test_llm_text_offer_amounts():
     assert (parsed.discount_percentage, parsed.max_discount) == (25, 1000)
 
 
+@pytest.mark.parametrize("text,bank", [
+    ("30% OFF for up to ₹1,000 on Premier Credit Cards", "HSBC"),
+    ("30% off upto ₹1500 with HSBC Premier Credit Card Offer", "HSBC"),
+    ("Flat ₹500 OFF on AU Credit Cards", "AU Bank"),
+    ("Flat ₹125 OFF on AU Bank Credit Cards", "AU Bank"),
+    ("10% Off upto ₹750 with South Indian Bank Debit Cards", "South Indian Bank"),
+    ("Flat ₹350 OFF on Credit Cards", None),
+    ("15% OFF up to ₹500 on Ananta Credit Card", None),
+])
+def test_detect_bank(text, bank):
+    from app.services.llm_search.base import detect_bank
+    assert detect_bank(text) == bank
+
+
 # ------------------------------------------------------------ fallback logic
 
 def offer(platform, text, **kw):
