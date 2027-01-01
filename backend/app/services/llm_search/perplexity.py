@@ -10,8 +10,7 @@ import logging
 from typing import List, Optional, AsyncIterator
 import httpx
 
-from .base import LLMSearchProvider, RestaurantOffer, SearchResult, Platform, PLATFORM_INFO
-from .district_scraper import get_district_scraper
+from .base import LLMSearchProvider, RestaurantOffer, SearchResult, Platform, PLATFORM_INFO, platform_domains
 import urllib.parse
 
 logger = logging.getLogger(__name__)
@@ -99,6 +98,7 @@ class PerplexityProvider(LLMSearchProvider):
         city: str,
         platforms: Optional[List[Platform]] = None,
         parallel: bool = True,
+        page_url: Optional[str] = None,
     ) -> SearchResult:
         """Search for restaurant offers using Perplexity."""
         # If multiple platforms and parallel mode, make parallel calls for each platform
@@ -106,46 +106,22 @@ class PerplexityProvider(LLMSearchProvider):
             return await self._search_parallel(restaurant_name, city, platforms)
 
         # Single platform, all platforms, or non-parallel mode - single call
-        return await self._search_single_platform(restaurant_name, city, platforms)
+        return await self._search_single_platform(restaurant_name, city, platforms, page_url)
 
     async def _search_single_platform(
         self,
         restaurant_name: str,
         city: str,
         platforms: Optional[List[Platform]] = None,
+        page_url: Optional[str] = None,
     ) -> SearchResult:
-        """Search for offers on a single platform."""
-        offers = []
-        sources = []
-
+        """Search for offers on the given platforms (all when None)."""
         logger.info(f"[PERPLEXITY] _search_single_platform: restaurant='{restaurant_name}', city='{city}', platforms={[p.value for p in platforms] if platforms else 'all'}")
 
-        # If searching specifically for District, use direct scraper
-        if platforms and len(platforms) == 1 and platforms[0] == Platform.DISTRICT:
-            logger.info(f"[PERPLEXITY] Using District scraper (only District requested)")
-            district_offers = await self._get_district_offers(restaurant_name, city)
-            logger.info(f"[PERPLEXITY] District scraper returned {len(district_offers)} offers")
-            return SearchResult(
-                restaurant_name=restaurant_name,
-                city=city,
-                offers=district_offers,
-                summary=f"Found {len(district_offers)} offers on District" if district_offers else None,
-                sources=["district.in"],
-                provider=self.provider_name,
-            )
-
-        # Use Perplexity for non-District platforms
         client = await self._get_client()
+        prompt = self._build_search_prompt(restaurant_name, city, platforms, page_url)
 
-        # Build prompt excluding District (we'll fetch that separately)
-        non_district_platforms = None
-        if platforms:
-            non_district_platforms = [p for p in platforms if p != Platform.DISTRICT]
-
-        if non_district_platforms or platforms is None:
-            prompt = self._build_search_prompt(restaurant_name, city, non_district_platforms if non_district_platforms else None)
-
-            system_prompt = """You are a helpful assistant that finds restaurant dine-in offers.
+        system_prompt = """You are a helpful assistant that finds restaurant dine-in offers.
 Return your response in the following JSON format:
 {
     "offers": [
@@ -180,96 +156,54 @@ EXCLUSIONS - Do NOT include:
 - Cashback or rewards
 - "Payeazy" or similar payment method names without actual discount %
 
+Every entry in "offers" must be a real, specific discount shown for this restaurant.
+If you find none, return "offers": [] and say so in "summary" - never add an entry
+like "no offer found" or "not verified".
+
 IMPORTANT: List restaurant offers AND bank offers SEPARATELY. They can be stacked by the user."""
 
-            payload = {
-                "model": self.model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": prompt},
-                ],
-                "return_citations": True,
-            }
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            "return_citations": True,
+        }
+        domains = platform_domains(platforms)
+        if domains:
+            # Keep Perplexity on the platforms' own pages, away from coupon aggregators
+            payload["search_domain_filter"] = domains
 
-            logger.info(f"[PERPLEXITY] Calling API with model={self.model}")
-            logger.info(f"[PERPLEXITY] User prompt: {prompt[:200]}...")
+        logger.info(f"[PERPLEXITY] Calling API with model={self.model}, domains={domains}")
+        logger.info(f"[PERPLEXITY] User prompt: {prompt[:200]}...")
 
-            try:
-                response = await client.post("/chat/completions", json=payload)
-                response.raise_for_status()
-                data = response.json()
-                logger.info(f"[PERPLEXITY] API response status: {response.status_code}")
-            except Exception as api_error:
-                logger.error(f"[PERPLEXITY] API call failed: {str(api_error)}")
-                raise
+        try:
+            response = await client.post("/chat/completions", json=payload)
+            response.raise_for_status()
+            data = response.json()
+        except Exception as api_error:
+            logger.error(f"[PERPLEXITY] API call failed: {str(api_error)}")
+            raise
 
-            content = data["choices"][0]["message"]["content"]
-            sources = data.get("citations", [])
+        content = data["choices"][0]["message"]["content"]
+        sources = data.get("citations", [])
+        logger.info(f"[PERPLEXITY] Response preview: {content[:500]}...")
+        logger.info(f"[PERPLEXITY] Citations: {sources}")
 
-            logger.info(f"[PERPLEXITY] Response content length: {len(content)} chars")
-            logger.info(f"[PERPLEXITY] Response content preview: {content[:500]}...")
-            logger.info(f"[PERPLEXITY] Citations: {sources}")
-
-            offers = self._parse_response(content, restaurant_name, city)
-            logger.info(f"[PERPLEXITY] Parsed {len(offers)} offers from response")
-
-        # If District is in the platforms list (or no filter), also fetch from District scraper
-        if platforms is None or Platform.DISTRICT in platforms:
-            logger.info(f"[PERPLEXITY] Also fetching District offers for {restaurant_name} in {city}")
-            district_offers = await self._get_district_offers(restaurant_name, city)
-            logger.info(f"[PERPLEXITY] District scraper returned {len(district_offers)} offers")
-            offers.extend(district_offers)
-            if district_offers:
-                sources.append("district.in")
-
-        # Filter offers by platform if specified
-        pre_filter_count = len(offers)
+        offers = self._parse_response(content, restaurant_name, city)
         if platforms:
             offers = [o for o in offers if o.platform in platforms]
-            logger.info(f"[PERPLEXITY] Filtered offers: {pre_filter_count} -> {len(offers)} (platforms: {[p.value for p in platforms]})")
-
-        # Build summary
-        summary = None
-        if 'content' in locals() and content:
-            summary = self._extract_summary(content)
-
-        logger.info(f"[PERPLEXITY] ========== FINAL RESULT ==========")
-        logger.info(f"[PERPLEXITY] Restaurant: {restaurant_name}, City: {city}")
-        logger.info(f"[PERPLEXITY] Total offers: {len(offers)}")
-        for i, offer in enumerate(offers):
-            platform_name = offer.platform.value if hasattr(offer.platform, 'value') else str(offer.platform)
-            logger.info(f"[PERPLEXITY]   #{i+1}: {platform_name} - {offer.offer_type} - {offer.discount_text[:50] if offer.discount_text else 'N/A'}")
-        logger.info(f"[PERPLEXITY] Sources: {sources}")
-        logger.info(f"[PERPLEXITY] ===================================")
+        logger.info(f"[PERPLEXITY] {len(offers)} offers for {restaurant_name}, {city}")
 
         return SearchResult(
             restaurant_name=restaurant_name,
             city=city,
             offers=offers,
-            summary=summary,
+            summary=self._extract_summary(content),
             sources=sources,
             provider=self.provider_name,
         )
-
-    async def _get_district_offers(self, restaurant_name: str, city: str) -> List[RestaurantOffer]:
-        """Get offers from District using direct HTML scraping.
-
-        District.in is poorly indexed by search engines, so LLM search returns nothing.
-        We use direct scraping to reliably fetch offers from the District website.
-        """
-        try:
-            logger.info(f"[DISTRICT] Using direct scraper for: {restaurant_name} in {city}")
-
-            # Use the direct District scraper instead of LLM search
-            scraper = get_district_scraper()
-            offers = await scraper.get_offers(restaurant_name, city)
-
-            logger.info(f"[DISTRICT] Direct scraper found {len(offers)} offers")
-            return offers
-
-        except Exception as e:
-            logger.error(f"[DISTRICT-PERPLEXITY] Error fetching District offers: {e}")
-            return []
 
     async def _search_parallel(
         self,
@@ -354,22 +288,9 @@ IMPORTANT: List restaurant offers AND bank offers SEPARATELY. They can be stacke
     ) -> AsyncIterator[RestaurantOffer]:
         """Stream offers from a single platform."""
 
-        # If searching specifically for District, use direct scraper only
-        if platforms and len(platforms) == 1 and platforms[0] == Platform.DISTRICT:
-            logger.info(f"[PERPLEXITY] Streaming District only - using scraper")
-            district_offers = await self._get_district_offers(restaurant_name, city)
-            for offer in district_offers:
-                yield offer
-            return
-
         client = await self._get_client()
 
-        # Build prompt excluding District (we'll fetch that separately)
-        non_district_platforms = None
-        if platforms:
-            non_district_platforms = [p for p in platforms if p != Platform.DISTRICT]
-
-        prompt = self._build_search_prompt(restaurant_name, city, non_district_platforms if non_district_platforms else None)
+        prompt = self._build_search_prompt(restaurant_name, city, platforms)
 
         system_prompt = """You are a helpful assistant that finds restaurant dine-in offers.
 For each offer you find, output it on a separate line in this format:
@@ -445,14 +366,6 @@ List restaurant offers AND bank offers SEPARATELY. They can be STACKED."""
                 if offer:
                     if platforms is None or offer.platform in platforms:
                         yield offer
-
-        # Also fetch District offers if included in platforms (or all platforms)
-        if platforms is None or Platform.DISTRICT in platforms:
-            logger.info(f"[PERPLEXITY] Streaming: Also fetching District offers for {restaurant_name} in {city}")
-            district_offers = await self._get_district_offers(restaurant_name, city)
-            logger.info(f"[PERPLEXITY] Streaming: District scraper returned {len(district_offers)} offers")
-            for offer in district_offers:
-                yield offer
 
     def _parse_response(self, content: str, restaurant_name: str, city: str = "") -> List[RestaurantOffer]:
         """Parse JSON response into RestaurantOffer objects."""

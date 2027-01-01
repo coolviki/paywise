@@ -1,288 +1,22 @@
 """
-Direct scraper for District.in restaurant offers.
-Since District offers aren't well-indexed by search engines,
-we directly fetch and parse the restaurant page.
+Offer parsing for District.in restaurant pages.
+District offers aren't well-indexed by search engines, so we read the page
+directly; direct_scrapers.py finds the page through District's sitemaps.
 """
 
 import re
 import json
 import logging
 from typing import List, Optional
-from urllib.parse import quote
-import httpx
 from bs4 import BeautifulSoup
 
-from .base import RestaurantOffer, Platform, PLATFORM_INFO
-from .district_index import get_district_index
+from .base import RestaurantOffer, Platform, PLATFORM_INFO, detect_bank
 
 logger = logging.getLogger(__name__)
 
 
 class DistrictScraper:
-    """Scraper for District.in restaurant offers."""
-
-    BASE_URL = "https://www.district.in"
-    SEARCH_URL = "https://www.district.in/api/v2/search"
-
-    def __init__(self):
-        self._client: Optional[httpx.AsyncClient] = None
-
-    async def _get_client(self) -> httpx.AsyncClient:
-        if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(
-                timeout=30.0,
-                follow_redirects=True,
-                headers={
-                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-                    "Accept-Language": "en-US,en;q=0.5",
-                }
-            )
-        return self._client
-
-    async def search_restaurant(self, restaurant_name: str, city: str) -> Optional[str]:
-        """
-        Search for a restaurant on District and return its page URL.
-        """
-        client = await self._get_client()
-
-        # Map city names to District's city codes
-        city_map = {
-            "delhi": "ncr",
-            "new delhi": "ncr",
-            "ncr": "ncr",
-            "gurgaon": "ncr",
-            "gurugram": "ncr",
-            "noida": "ncr",
-            "mumbai": "mumbai",
-            "bangalore": "bangalore",
-            "bengaluru": "bangalore",
-            "hyderabad": "hyderabad",
-            "chennai": "chennai",
-            "pune": "pune",
-            "kolkata": "kolkata",
-            "ahmedabad": "ahmedabad",
-            "jaipur": "jaipur",
-        }
-
-        district_city = city_map.get(city.lower(), city.lower())
-
-        # Sitemap index: District slugs often can't be guessed from the name
-        slug = await get_district_index().find(client, restaurant_name, district_city)
-        if slug:
-            return f"{self.BASE_URL}/dining/{district_city}/{slug}"
-
-        # Try to search via the dining listing page
-        try:
-            # First, try the dining search page
-            search_url = f"{self.BASE_URL}/dining/{district_city}"
-            response = await client.get(search_url)
-
-            if response.status_code == 200:
-                soup = BeautifulSoup(response.text, "html.parser")
-
-                # Look for restaurant links that match
-                restaurant_lower = restaurant_name.lower()
-                for link in soup.find_all("a", href=True):
-                    href = link.get("href", "")
-                    text = link.get_text().lower()
-
-                    # Check if this link points to a restaurant page
-                    if "/dining/" in href and district_city in href:
-                        # Check if restaurant name matches
-                        if self._fuzzy_match(restaurant_lower, text) or self._fuzzy_match(restaurant_lower, href):
-                            full_url = href if href.startswith("http") else f"{self.BASE_URL}{href}"
-                            return full_url
-
-        except Exception as e:
-            logger.warning(f"Error searching District: {e}")
-
-        # Fallback: construct URL based on common patterns
-        slug = self._make_slug(restaurant_name)
-        guessed_url = f"{self.BASE_URL}/dining/{district_city}/{slug}"
-
-        # Verify the URL exists
-        try:
-            response = await client.head(guessed_url)
-            if response.status_code == 200:
-                return guessed_url
-        except:
-            pass
-
-        return None
-
-    def _fuzzy_match(self, search: str, text: str) -> bool:
-        """Check if search term fuzzy matches text."""
-        search_words = search.lower().split()
-        text_lower = text.lower()
-
-        # Check if most words from search appear in text
-        matches = sum(1 for word in search_words if word in text_lower)
-        return matches >= len(search_words) * 0.6
-
-    def _make_slug(self, name: str, strip_location: bool = False) -> str:
-        """Convert restaurant name to URL slug.
-
-        Args:
-            name: Restaurant name
-            strip_location: If True, remove common location words from the name
-        """
-        slug = name.lower()
-
-        # Optionally strip location suffixes that users might append to restaurant names
-        # Be careful NOT to strip words that might be part of the actual restaurant name
-        if strip_location:
-            # Only strip these when they appear at the END or are clearly location suffixes
-            # Don't strip "delhi" alone as it could be part of names like "Cafe Delhi Heights"
-            location_suffixes = [
-                # These are safe to strip as they're clearly locations appended to names
-                r'\s+cyber\s*hub$', r'\s+cyberhub$', r'\s+dlf\s+cyber\s+city$',
-                r'\s+dlf\s+cyber\s+hub$', r'\s+cyber\s+city$',
-                r'\s+khan\s+market$', r'\s+connaught\s+place$', r'\s+cp$',
-                r'\s+saket$', r'\s+hauz\s+khas$', r'\s+hkv$',
-                r'\s+defence\s+colony$', r'\s+greater\s+kailash$', r'\s+gk$',
-                r'\s+vasant\s+kunj$', r'\s+aerocity$',
-                r'\s+gurgaon$', r'\s+gurugram$', r'\s+noida$',
-                r'\s+bandra$', r'\s+andheri$', r'\s+juhu$', r'\s+lower\s+parel$',
-                r'\s+worli$', r'\s+colaba$', r'\s+bkc$', r'\s+powai$',
-                r'\s+indiranagar$', r'\s+koramangala$', r'\s+whitefield$',
-                r'\s+mg\s+road$', r'\s+brigade\s+road$',
-                r'\s+sector\s+\d+$',  # Sector 29, Sector 24, etc.
-            ]
-            for pattern in location_suffixes:
-                slug = re.sub(pattern, '', slug, flags=re.IGNORECASE)
-
-        # Remove special characters, convert to lowercase, replace spaces with hyphens
-        slug = re.sub(r'[^\w\s-]', '', slug)
-        slug = re.sub(r'[\s_]+', '-', slug)
-        slug = re.sub(r'-+', '-', slug)
-        return slug.strip('-')
-
-    async def get_offers(self, restaurant_name: str, city: str) -> List[RestaurantOffer]:
-        """
-        Get all offers for a restaurant from District.
-        """
-        logger.info(f"[DISTRICT] get_offers called: restaurant='{restaurant_name}', city='{city}'")
-        offers = []
-        client = await self._get_client()
-
-        # First, find the restaurant page
-        restaurant_url = await self.search_restaurant(restaurant_name, city)
-        logger.info(f"[DISTRICT] Restaurant URL found: {restaurant_url}")
-
-        if not restaurant_url:
-            # Try direct URL construction with variations
-            city_map = {
-                "delhi": "ncr",
-                "new delhi": "ncr",
-                "gurgaon": "ncr",
-                "gurugram": "ncr",
-                "noida": "ncr",
-                "cyber hub": "ncr",
-                "cyberhub": "ncr",
-                "dlf cyber city": "ncr",
-                "dlf cyber hub": "ncr",
-                "mumbai": "mumbai",
-                "bangalore": "bangalore",
-                "bengaluru": "bangalore",
-                "hyderabad": "hyderabad",
-                "chennai": "chennai",
-                "pune": "pune",
-                "kolkata": "kolkata",
-            }
-            district_city = city_map.get(city.lower().strip(), "ncr")  # Default to NCR
-
-            # Common location suffixes for each city
-            location_suffixes = {
-                "ncr": [
-                    "dlf-cyber-city", "cyber-hub", "cyberhub", "cyber-city",
-                    "khan-market", "connaught-place", "cp", "saket", "select-citywalk",
-                    "gurgaon", "gurugram", "delhi", "new-delhi", "noida",
-                    "hauz-khas", "defence-colony", "greater-kailash", "gk",
-                    "vasant-kunj", "janpath", "nehru-place", "aerocity",
-                    "dlf-phase", "sector-29", "mg-road", "sohna-road",
-                ],
-                "mumbai": [
-                    "bandra", "andheri", "juhu", "lower-parel", "worli",
-                    "colaba", "fort", "bkc", "powai", "goregaon", "malad",
-                ],
-                "bangalore": [
-                    "indiranagar", "koramangala", "whitefield", "mg-road",
-                    "brigade-road", "jp-nagar", "hsr-layout", "electronic-city",
-                ],
-            }
-
-            # Create slugs - try with location stripped first (handles "Cafe Delhi Heights Cyber Hub")
-            base_slug_clean = self._make_slug(restaurant_name, strip_location=True)
-            base_slug_raw = self._make_slug(restaurant_name, strip_location=False)
-            suffixes = location_suffixes.get(district_city, [])
-
-            # Build list of slugs to try
-            slugs = []
-
-            # First priority: clean slug (location stripped) + location suffixes
-            slugs.append(base_slug_clean)
-            for suffix in suffixes:
-                slugs.append(f"{base_slug_clean}-{suffix}")
-
-            # Second priority: raw slug (if different from clean)
-            if base_slug_raw != base_slug_clean:
-                slugs.append(base_slug_raw)
-                for suffix in suffixes:
-                    slugs.append(f"{base_slug_raw}-{suffix}")
-
-            # Also try with city name and without apostrophes
-            slugs.append(self._make_slug(f"{restaurant_name} {city}"))
-            slugs.append(self._make_slug(restaurant_name.replace("'", ""), strip_location=True))
-
-            # Remove duplicates while preserving order
-            seen = set()
-            unique_slugs = []
-            for s in slugs:
-                if s not in seen:
-                    seen.add(s)
-                    unique_slugs.append(s)
-            slugs = unique_slugs
-
-            logger.info(f"[DISTRICT] Trying {len(slugs)} URL variations...")
-
-            for slug in slugs:
-                test_url = f"{self.BASE_URL}/dining/{district_city}/{slug}"
-                try:
-                    response = await client.head(test_url, follow_redirects=True)
-                    if response.status_code == 200:
-                        # Verify it's a real page with content
-                        full_response = await client.get(test_url)
-                        if full_response.status_code == 200 and len(full_response.text) > 5000:
-                            logger.info(f"[DISTRICT] Found working URL: {test_url}")
-                            restaurant_url = test_url
-                            break
-                except:
-                    continue
-
-        if not restaurant_url:
-            logger.info(f"[DISTRICT] Could not find {restaurant_name} on District - returning empty offers")
-            return offers
-
-        # Fetch the restaurant page
-        try:
-            logger.info(f"[DISTRICT] Fetching page: {restaurant_url}")
-            response = await client.get(restaurant_url)
-            logger.info(f"[DISTRICT] Response status: {response.status_code}, content length: {len(response.text)} chars")
-
-            if response.status_code != 200:
-                logger.warning(f"[DISTRICT] Failed to fetch District page: {response.status_code}")
-                return offers
-
-            offers = self._parse_offers(response.text, restaurant_url)
-            logger.info(f"[DISTRICT] Parsed {len(offers)} offers from page")
-            for i, offer in enumerate(offers):
-                logger.info(f"[DISTRICT]   #{i+1}: {offer.offer_type} - {offer.discount_text[:50] if offer.discount_text else 'N/A'}")
-
-        except Exception as e:
-            logger.error(f"[DISTRICT] Error fetching District offers: {e}", exc_info=True)
-
-        return offers
+    """Parses offers from District.in restaurant pages."""
 
     def _parse_offers(self, html: str, source_url: str) -> List[RestaurantOffer]:
         """Parse offers from District restaurant page.
@@ -472,44 +206,7 @@ class DistrictScraper:
 
     def _detect_bank(self, text: str) -> Optional[str]:
         """Detect bank name from offer text."""
-        text_lower = text.lower()
-
-        bank_patterns = {
-            'hdfc': 'HDFC',
-            'icici': 'ICICI',
-            'axis': 'Axis',
-            'sbi': 'SBI',
-            'kotak': 'Kotak',
-            'amex': 'American Express',
-            'american express': 'American Express',
-            'hsbc': 'HSBC',
-            'rbl': 'RBL',
-            'idfc': 'IDFC First',
-            'yes bank': 'Yes Bank',
-            'au bank': 'AU Bank',
-            'federal': 'Federal Bank',
-            'indusind': 'IndusInd',
-            'pnb': 'PNB',
-            'punjab national': 'PNB',
-            'bob': 'Bank of Baroda',
-            'bank of baroda': 'Bank of Baroda',
-            'canara': 'Canara Bank',
-            'union bank': 'Union Bank',
-            'indian bank': 'Indian Bank',
-            'citi': 'Citi',
-            'citibank': 'Citi',
-            'standard chartered': 'Standard Chartered',
-            'sc bank': 'Standard Chartered',
-            'dbs': 'DBS',
-            'taj': 'Taj (IHCL)',
-            'tide': 'Tide',
-        }
-
-        for pattern, name in bank_patterns.items():
-            if pattern in text_lower:
-                return name
-
-        return None
+        return detect_bank(text)
 
     def _detect_offer_type(self, text: str, bank_name: Optional[str]) -> str:
         """Detect offer type from text."""
@@ -570,11 +267,6 @@ class DistrictScraper:
                     seen[key] = offer
 
         return list(seen.values())
-
-    async def close(self):
-        """Close the HTTP client."""
-        if self._client:
-            await self._client.aclose()
 
 
 # Singleton instance

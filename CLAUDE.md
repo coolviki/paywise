@@ -13,7 +13,7 @@ PaymentRecommender/
 │   │   ├── models/            # SQLAlchemy models
 │   │   ├── schemas/           # Pydantic schemas
 │   │   └── services/          # Business logic
-│   │       ├── llm_search/    # LLM-powered offer search
+│   │       ├── llm_search/    # Dine-out offers (direct page reads + LLM fallback)
 │   │       └── scraper/       # Bank website scrapers
 │   └── requirements.txt
 ├── frontend/                   # React + Vite frontend
@@ -44,153 +44,100 @@ The app fetches real-time dine-in offers from multiple platforms:
 - **EazyDiner** - Table reservations with discounts
 - **District** - Dining offers and bank card deals
 
-### Architecture Decision: Hybrid Approach (LLM + Direct Scraping)
+### Architecture Decision: Direct Page Reads, LLM Fallback
 
-> **Current Strategy (as of March 2026):**
-> - Use **LLM-powered web search** (Perplexity/Tavily) for Swiggy Dineout and EazyDiner
-> - Use **direct HTML scraping** for District.in
+> **Current Strategy (as of January 2027):**
+> - Read offers **directly from each platform's restaurant page** - Swiggy Dineout,
+>   EazyDiner and District alike
+> - Use **LLM web search** (Perplexity/Tavily) only as a per-platform fallback
 >
-> **Rationale:** District.in pages are poorly indexed by search engines. When querying LLM search providers about District offers, they return no results even when offers clearly exist on the District website. Direct scraping ensures reliable offer retrieval.
+> **Rationale:** LLM search answered from whatever the web index had - coupon
+> aggregators, other outlets of a chain, stale pages. For Social CP it returned a
+> "no offer was verified" placeholder for Swiggy and 3 vague bank offers for
+> EazyDiner, while the real pages list 4 HDFC offers and 42 payment offers
+> (including 30% off with HSBC Premier). Every platform embeds its offers as
+> structured data on the restaurant page and lists every restaurant in its sitemap.
 
-#### Decision Matrix
-
-| Platform | Indexing Quality | Method Used | Reliability |
-|----------|------------------|-------------|-------------|
-| Swiggy Dineout | ✅ Well-indexed | LLM Search | High - search engines have current data |
-| EazyDiner | ✅ Well-indexed | LLM Search | High - search engines have current data |
-| District | ❌ Poorly indexed | Direct Scraping | High - fetches directly from source |
-
-#### Future Considerations
-
-When District.in becomes better indexed by search engines (or provides a public API), we can:
-1. Switch to LLM search for consistency
-2. Keep direct scraping as a fallback
-3. Use direct scraping for validation/accuracy checks
-
-For now, the hybrid approach ensures we capture offers from all platforms reliably.
+| Platform | Finds the page via | Reads offers from |
+|----------|--------------------|-------------------|
+| Swiggy Dineout | `swiggy.com/dineout/sitemap/sitemap.xml.gz` (~600k pages) | `__NEXT_DATA__` → `DealAndOfferInfo` widget (pre-book, walk-in, bank add-ons) |
+| EazyDiner | `eazydiner.com/sitemap.xml` → `details-{city}-N.xml` (loaded per city) | `__NEXT_DATA__` → `detailPageV2.data.offers` (`best_deals`, `best_walkin`, `payment_offers.coupons`) |
+| District | `cdn.district.in/sitemap/sitemap-dining.xml` (~450k pages) | Escaped JSON in the HTML (`allOffers`, bank offer titles) |
 
 ### Data Flow
 
 ```
-User searches "Wok in the Clouds, Delhi"
-            │
-            ▼
-┌─────────────────────────────────────────────────────────┐
-│                   LLM Search Service                     │
-│  (backend/app/services/llm_search/)                     │
-├─────────────────────────────────────────────────────────┤
-│                                                          │
-│  ┌─────────────────┐  ┌─────────────────┐               │
-│  │ Swiggy/EazyDiner│  │    District     │               │
-│  │   (LLM Search)  │  │ (Direct Scrape) │               │
-│  └────────┬────────┘  └────────┬────────┘               │
-│           │                     │                        │
-│           ▼                     ▼                        │
-│  ┌─────────────────┐  ┌─────────────────┐               │
-│  │ Perplexity API  │  │ district_scraper│               │
-│  │   or Tavily +   │  │   .py           │               │
-│  │   Gemini        │  │ (HTML parsing)  │               │
-│  └────────┬────────┘  └────────┬────────┘               │
-│           │                     │                        │
-│           └──────────┬──────────┘                        │
-│                      ▼                                   │
-│              Combined Offers                             │
-└─────────────────────────────────────────────────────────┘
-            │
-            ▼
-    SSE Stream to Frontend
+get_llm_search_provider() -> DirectFirstProvider(llm=Perplexity | Tavily | None)
+
+for each requested platform, in parallel:
+    sitemap_index.find()      restaurant + city -> up to 3 candidate page URLs
+    direct_scrapers.scrape_platform()
+        fetch candidate, parse offers (a delisted page -> try the next one)
+    page found with offers  -> return them (source = page URL)
+    not found / no offers /
+    fetch or parse failed   -> LLM fallback for that platform only, given the page
+                               URL when known; placeholder offers are dropped
 ```
 
-### Why Different Approaches?
+**Files** (`backend/app/services/llm_search/`):
+- `direct_search.py` - `DirectFirstProvider`: direct read first, LLM fallback, streaming
+- `sitemap_index.py` - per-platform sitemap index, city resolution, name matching
+- `direct_scrapers.py` - Swiggy / EazyDiner parsers and the fetch loop
+- `district_scraper.py` - District offer parsing
+- `perplexity.py`, `tavily.py` - LLM fallback providers (no platform special cases)
 
-| Platform | Method | Reason |
-|----------|--------|--------|
-| **Swiggy Dineout** | LLM Search (Perplexity/Tavily) | Well-indexed by search engines, LLM can find offers |
-| **EazyDiner** | LLM Search (Perplexity/Tavily) | Well-indexed by search engines, LLM can find offers |
-| **District** | Direct HTML Scraping | Poorly indexed by search engines, LLM search returns nothing |
+### Finding the Restaurant Page
 
-### District Scraper Details
+Platform URLs can't be guessed from the name ("Social CP" is
+`connaught-place-social-connaught-place-new-delhi` on District and
+`delhi/connaught-place/connaught-place-social-998797` on Swiggy), so each platform's
+sitemap is indexed in memory on first use and refreshed daily (~47MB for all three;
+first load takes a few seconds).
 
-**Location:** `backend/app/services/llm_search/district_scraper.py`
+Matching (`rank_paths`):
+- Query words are matched against slug words; aliases expand (cp → connaught place,
+  gk, hkv, cyberhub, bkc); trailing numeric page ids are ignored.
+- Every name word must match, except one may be missing when there are 3+ (Cyber Hub
+  outlets are slugged `dlf-cyber-city`) - but the first word must always match, so an
+  unrelated restaurant at the same location never wins.
+- Location words in the city field ("Connaught Place, New Delhi") only help ranking.
+- Ties go to the slug with fewer words the user didn't ask for.
 
-**Why Direct Scraping for District?**
+**City keys** (`resolve_city` / `PLATFORM_CITY_KEYS`):
+| User Input | District | EazyDiner | Swiggy |
+|------------|----------|-----------|--------|
+| Delhi, New Delhi, Gurgaon, Noida, Faridabad, Ghaziabad | ncr | delhi-ncr | delhi, gurgaon, noida, noida-1, faridabad, ghaziabad |
+| Bangalore, Bengaluru | bangalore | bengaluru | bangalore |
+| Chandigarh, Mohali | chandigarh | chandigarh-tricity | chandigarh |
+| Other cities | slug of the name (mumbai, pune, ...) | same | same |
 
-District.in is a dining app that isn't well-crawled by search engines. When we query Perplexity or Tavily for "District offers for [restaurant]", they return nothing—even when the restaurant clearly has offers on District's website. This is likely because:
-- District uses client-side rendering (JavaScript)
-- Pages are behind app/login walls for some content
-- Search engine crawlers don't prioritize this domain
+### Offer Rules (all platforms)
 
-**Integration with LLM Providers:**
+- `offer_type`: `pre-booked`, `walk-in`, `restaurant` (e.g. a free reservation's
+  discount), `bank_offer` (sets `bank_name`), `coupon`
+- Cashback, loyalty points and reward-point redemptions are excluded - only instant
+  discounts on the bill
+- `bank_name` comes from `base.detect_bank()`, which the MCP server matches against the
+  user's cards (`matches_your_cards`)
 
-Both `perplexity.py` and `tavily.py` automatically invoke the District scraper:
-
-```python
-# In perplexity.py and tavily.py:
-if platforms is None or Platform.DISTRICT in platforms:
-    district_offers = await self._get_district_offers(restaurant_name, city)
-    offers.extend(district_offers)
-```
-
-This means:
-- If user selects "All Platforms" → LLM search + District scraper run in parallel
-- If user selects only "District" → Only District scraper runs (no LLM call)
-- If user selects "Swiggy + EazyDiner" → Only LLM search runs (no scraper)
-
-**How it works:**
-1. Maps city names to District's city codes (e.g., "Delhi" → "ncr")
-2. Finds the restaurant slug in a sitemap index (`district_index.py`): District's
-   restaurant sitemaps (`cdn.district.in/sitemap/sitemap-dining.xml`, ~450k URLs) are
-   loaded into memory on first use and refreshed daily. Slugs can't be guessed from the
-   name ("Social CP" → `connaught-place-social-connaught-place-new-delhi`), so the query
-   is matched by token, with aliases like cp → connaught place. The old listing-page
-   search and slug guessing still run as a fallback when the index finds no match.
-3. Fetches HTML directly from district.in
-4. Parses offers using BeautifulSoup:
-   - Flat discounts (e.g., "25% OFF", "₹400 OFF")
-   - Bank-specific offers (HDFC, ICICI, etc.)
-   - Conditions (min spend, valid days)
-
-**URL Pattern:**
-```
-https://www.district.in/dining/ncr/wok-in-the-clouds-khan-market-new-delhi
-                              ▲                    ▲
-                           city code          restaurant slug
-```
-
-**Supported Cities:**
-| User Input | District Code |
-|------------|---------------|
-| Delhi, New Delhi, Gurgaon, Noida | ncr |
-| Mumbai | mumbai |
-| Bangalore, Bengaluru | bangalore |
-| Hyderabad | hyderabad |
-| Chennai | chennai |
-| Pune | pune |
-| Kolkata | kolkata |
-
-### LLM Search Providers
-
-**Location:** `backend/app/services/llm_search/`
+### LLM Fallback Providers
 
 **Providers:**
-1. **Perplexity** (`perplexity.py`) - Uses Sonar model with built-in web search
+1. **Perplexity** (`perplexity.py`) - Sonar model with built-in web search
 2. **Tavily** (`tavily.py`) - Search API + Gemini for extraction
 
-**Configuration:** Set in `.env`:
+The shared prompt (`base._build_search_prompt`) restricts the model to the platform's
+own restaurant page for the exact outlet (Perplexity `search_domain_filter` / Tavily
+`include_domains`), passes the page URL when it was found, and asks for an empty list
+instead of placeholder "no offer found" entries.
+
+**Configuration:** Set in `.env` (optional - without keys, direct page reads still work):
 ```
 LLM_SEARCH_PROVIDER=perplexity  # or "tavily"
 PERPLEXITY_API_KEY=pplx-xxx
 TAVILY_API_KEY=tvly-xxx
 GEMINI_API_KEY=xxx  # Required for Tavily
 ```
-
-### Parallel vs Single Search Mode
-
-Users can toggle between:
-- **Thorough (Parallel)** - Makes separate LLM calls for each platform, merges results
-- **Quick (Single)** - Single LLM call asking about all platforms at once
-
-Parallel mode is more reliable but slower/costlier.
 
 ---
 
@@ -348,7 +295,7 @@ Deployed on Railway:
 
 ## Future Improvements
 
-1. **Pre-scrape dine-out offers** - Instead of real-time LLM search, periodically scrape all platforms and store in database for faster queries
+1. **Pre-scrape dine-out offers** - Periodically read all platforms' pages and store offers in the database for faster queries
 2. **More platforms** - Add Zomato, Magicpin, etc.
 3. **More banks** - Add Axis, Kotak, IDFC scrapers
 4. **Push notifications** - Alert users when new offers match their cards

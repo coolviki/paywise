@@ -1,13 +1,17 @@
 """
-Factory for creating LLM search providers based on configuration.
+Factory for the dine-out offer search provider (direct page reads + LLM fallback).
 """
 
+import logging
 from typing import Optional
 from enum import Enum
 
 from .base import LLMSearchProvider
+from .direct_search import DirectFirstProvider
 from .perplexity import PerplexityProvider
 from .tavily import TavilyProvider
+
+logger = logging.getLogger(__name__)
 
 
 class LLMSearchProviderType(str, Enum):
@@ -26,16 +30,17 @@ def get_llm_search_provider(
     gemini_api_key: Optional[str] = None,
 ) -> Optional[LLMSearchProvider]:
     """
-    Get or create an LLM search provider instance.
+    Get or create the dine-out offer search provider.
+
+    Offers are read directly from each platform's restaurant page; the LLM
+    provider configured here (Perplexity or Tavily) is only the fallback, so a
+    provider is returned even when no LLM keys are set.
 
     Args:
         provider_type: "perplexity" or "tavily" (auto-detected if not specified)
         perplexity_api_key: Perplexity API key
         tavily_api_key: Tavily API key
         gemini_api_key: Gemini API key (required for Tavily)
-
-    Returns:
-        LLMSearchProvider instance or None if no valid configuration
     """
     global _provider_instance
 
@@ -43,6 +48,22 @@ def get_llm_search_provider(
     if _provider_instance is not None:
         return _provider_instance
 
+    try:
+        llm = _create_llm_provider(provider_type, perplexity_api_key, tavily_api_key, gemini_api_key)
+    except ValueError as e:
+        logger.warning(f"LLM fallback disabled: {e}")
+        llm = None
+
+    _provider_instance = DirectFirstProvider(llm)
+    return _provider_instance
+
+
+def _create_llm_provider(
+    provider_type: Optional[str],
+    perplexity_api_key: Optional[str],
+    tavily_api_key: Optional[str],
+    gemini_api_key: Optional[str],
+) -> Optional[LLMSearchProvider]:
     # Load from environment if keys not provided
     if not any([perplexity_api_key, tavily_api_key]):
         from ...core.config import settings
@@ -59,24 +80,20 @@ def get_llm_search_provider(
         else:
             return None
 
-    # Create provider
     if provider_type == LLMSearchProviderType.PERPLEXITY or provider_type == "perplexity":
         if not perplexity_api_key:
             raise ValueError("Perplexity API key required for Perplexity provider")
-        _provider_instance = PerplexityProvider(api_key=perplexity_api_key)
+        return PerplexityProvider(api_key=perplexity_api_key)
 
-    elif provider_type == LLMSearchProviderType.TAVILY or provider_type == "tavily":
+    if provider_type == LLMSearchProviderType.TAVILY or provider_type == "tavily":
         if not tavily_api_key or not gemini_api_key:
             raise ValueError("Both Tavily and Gemini API keys required for Tavily provider")
-        _provider_instance = TavilyProvider(
+        return TavilyProvider(
             tavily_api_key=tavily_api_key,
             gemini_api_key=gemini_api_key,
         )
 
-    else:
-        raise ValueError(f"Unknown provider type: {provider_type}")
-
-    return _provider_instance
+    raise ValueError(f"Unknown provider type: {provider_type}")
 
 
 def reset_provider():
