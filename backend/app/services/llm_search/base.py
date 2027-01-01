@@ -57,6 +57,12 @@ def platform_domains(platforms: Optional[List[Platform]]) -> List[str]:
     chosen = platforms or list(PLATFORM_DOMAINS)
     return [d for p in chosen for d in PLATFORM_DOMAINS.get(p, [])]
 
+
+def parse_amount(text: str) -> float:
+    """Rupee amount as written on offer pages: "1,500" -> 1500.0."""
+    return float(text.replace(",", ""))
+
+
 # Checked in order: a card named after a partner ("HSBC Taj") belongs to the bank,
 # and specific names must come before the generic ones they contain.
 def detect_bank(text: str) -> Optional[str]:
@@ -340,8 +346,8 @@ For each offer, provide:
         discount_pct = float(discount_match.group(1)) if discount_match else None
 
         # Extract max discount
-        max_match = re.search(r'(?:max|upto|up to|capped at)[:\s]*₹?\s*(\d+)', text.lower())
-        max_discount = float(max_match.group(1)) if max_match else None
+        max_match = re.search(r'(?:max|upto|up to|capped at)[:\s]*₹?\s*(\d[\d,]*)', text.lower())
+        max_discount = parse_amount(max_match.group(1)) if max_match else None
 
         # Detect bank offers
         bank_patterns = {

@@ -10,7 +10,7 @@ import logging
 from typing import List, Optional
 from bs4 import BeautifulSoup
 
-from .base import RestaurantOffer, Platform, PLATFORM_INFO, detect_bank
+from .base import RestaurantOffer, Platform, PLATFORM_INFO, detect_bank, parse_amount
 
 logger = logging.getLogger(__name__)
 
@@ -114,12 +114,12 @@ class DistrictScraper:
                 discount_pct = float(pct_match.group(1)) if pct_match else None
 
                 # Parse max discount (flat amount or "up to" amount)
-                flat_match = re.search(r'₹\s*(\d+)', offer_text)
-                max_discount = float(flat_match.group(1)) if flat_match else None
+                flat_match = re.search(r'₹\s*(\d[\d,]*)', offer_text)
+                max_discount = parse_amount(flat_match.group(1)) if flat_match else None
 
-                upto_match = re.search(r'up\s*to\s*₹?\s*(\d+)', offer_text, re.IGNORECASE)
+                upto_match = re.search(r'up\s*to\s*₹?\s*(\d[\d,]*)', offer_text, re.IGNORECASE)
                 if upto_match:
-                    max_discount = float(upto_match.group(1))
+                    max_discount = parse_amount(upto_match.group(1))
 
                 logger.info(f"[DISTRICT] Bank offer: {offer_text[:60]}... (bank={bank_name})")
 
@@ -164,13 +164,13 @@ class DistrictScraper:
                 pct_match = re.search(r'(\d+(?:\.\d+)?)\s*%', text)
                 discount_pct = float(pct_match.group(1)) if pct_match else None
 
-                max_match = re.search(r'(?:up\s*to|max|upto)\s*₹?\s*(\d+)', text_lower)
-                max_discount = float(max_match.group(1)) if max_match else None
+                max_match = re.search(r'(?:up\s*to|max|upto)\s*₹?\s*(\d[\d,]*)', text_lower)
+                max_discount = parse_amount(max_match.group(1)) if max_match else None
 
                 if not max_discount:
-                    flat_match = re.search(r'(?:flat\s*)?₹\s*(\d+)\s*off', text_lower)
+                    flat_match = re.search(r'(?:flat\s*)?₹\s*(\d[\d,]*)\s*off', text_lower)
                     if flat_match:
-                        max_discount = float(flat_match.group(1))
+                        max_discount = parse_amount(flat_match.group(1))
 
                 # Detect bank name
                 bank_name = self._detect_bank(text)
@@ -230,9 +230,9 @@ class DistrictScraper:
         conditions = []
 
         # Min amount
-        min_match = re.search(r'min(?:imum)?\s*(?:spend|order|bill)?\s*(?:of\s*)?₹?\s*(\d+)', text_lower)
+        min_match = re.search(r'min(?:imum)?\s*(?:spend|order|bill)?\s*(?:of\s*)?₹?\s*(\d[\d,]*)', text_lower)
         if min_match:
-            conditions.append(f"Min ₹{min_match.group(1)}")
+            conditions.append(f"Min ₹{min_match.group(1).rstrip(',')}")
 
         # Valid days
         if 'weekday' in text_lower:

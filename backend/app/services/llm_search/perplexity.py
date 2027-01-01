@@ -10,7 +10,7 @@ import logging
 from typing import List, Optional, AsyncIterator
 import httpx
 
-from .base import LLMSearchProvider, RestaurantOffer, SearchResult, Platform, PLATFORM_INFO, platform_domains
+from .base import LLMSearchProvider, RestaurantOffer, SearchResult, Platform, PLATFORM_INFO, parse_amount, platform_domains
 import urllib.parse
 
 logger = logging.getLogger(__name__)
@@ -433,8 +433,8 @@ List restaurant offers AND bank offers SEPARATELY. They can be STACKED."""
         discount_pct = float(pct_match.group(1)) if pct_match else None
 
         # Extract max discount
-        max_match = re.search(r'(?:up to|upto|max)[:\s]*(?:Rs\.?|₹)?\s*(\d+)', discount_text.lower())
-        max_discount = float(max_match.group(1)) if max_match else None
+        max_match = re.search(r'(?:up to|upto|max)[:\s]*(?:rs\.?|₹)?\s*(\d[\d,]*)', discount_text.lower())
+        max_discount = parse_amount(max_match.group(1)) if max_match else None
 
         platform_url, app_link = _build_platform_urls(platform, restaurant_name, city)
         return RestaurantOffer(

@@ -119,6 +119,32 @@ def test_rupee_sign_survives_district_parsing():
     assert offers[0].max_discount == 350
 
 
+@pytest.mark.parametrize("title,pct,cap", [
+    ("10% OFF up to ₹1,000 on HSBC TravelOne Credit Card", 10, 1000),
+    ("10% OFF for up to ₹3,000 using RBL Bank NOVA Credit Card", 10, 3000),
+    ("Flat ₹1,500 OFF using Eligible Visa Infinite Privilege Credit Card", None, 1500),
+    ("10% OFF for up to ₹400 on HSBC Select Credit Cards", 10, 400),
+])
+def test_district_amounts_with_thousands_separators(title, pct, cap):
+    html = rf'\"title\":\"{title}\"'
+    offers = DistrictScraper()._parse_offers(html, "https://www.district.in/dining/ncr/x")
+    assert (offers[0].discount_percentage, offers[0].max_discount) == (pct, cap)
+
+
+def test_district_html_fallback_amounts():
+    html = "<div>" + "x" * 10 + "</div><div>20% off up to ₹1,500 on HDFC Credit Cards, min bill ₹2,500</div>"
+    offers = DistrictScraper()._parse_offers_html(html, "https://www.district.in/dining/ncr/x")
+    assert offers[0].max_discount == 1500
+    assert "Min ₹2,500" in offers[0].conditions
+
+
+def test_llm_text_offer_amounts():
+    from app.services.llm_search.perplexity import PerplexityProvider
+    line = "OFFER: EazyDiner | bank_offer | 25% off up to Rs 1,000 | IndusInd Bank | No min bill"
+    parsed = PerplexityProvider(api_key="x")._parse_offer_line(line, "Social", "Delhi")
+    assert (parsed.discount_percentage, parsed.max_discount) == (25, 1000)
+
+
 # ------------------------------------------------------------ fallback logic
 
 def offer(platform, text, **kw):
