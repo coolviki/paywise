@@ -78,7 +78,8 @@ def test_worked_example_matches_the_design_doc(client, lounge):
         ("domestic_airport", 2), ("international_airport", 1)]
     assert diners["access"][0]["access_method"] == "voucher_prebooked"
 
-    assert cards["Tata Neu HDFC Bank Credit Card"]["headline"] == "Is yours Tata Neu Plus or Infinity? Their lounge rules differ."
+    assert cards["Tata Neu HDFC Bank Credit Card"]["headline"].startswith(
+        "Is yours Tata Neu Plus or Infinity? Their lounge rules differ. If it's Infinity, switch it")
     assert cards["Airtel Axis Bank Credit Card"]["headline"] == "Lounge access removed from 12 Apr 2026"
     assert cards["Flipkart Axis Bank Credit Card"]["headline"] == "Lounge access removed from 20 Jun 2025"
     assert cards["Axis Bank Indian Oil Credit Card"]["headline"] == (
@@ -280,8 +281,8 @@ def test_coverage_ranks_held_cards_and_shows_state(client, lounge):
     assert "HDFC Diners Club Black Metal Edition" not in by_name  # nobody holds it
     everything = client.get("/api/admin/lounge/coverage", params={"include_unheld": True},
                             headers=jwt_headers(lounge["admin"])).json()
-    # + the IndianOil Axis Premium card the seed adds to the catalogue
-    assert len(everything) == sum(len(v[1]) for v in CATALOGUE.values()) + 1
+    # + the IndianOil Axis Premium and Tata Neu Infinity cards the seed adds to the catalogue
+    assert len(everything) == sum(len(v[1]) for v in CATALOGUE.values()) + 2
 
 
 def test_admin_preview_and_programmes(client, lounge):

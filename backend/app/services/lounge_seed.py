@@ -12,7 +12,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models.card import Bank, Card
+from ..models.card import Bank, Card, CardEcosystemBenefit
 from ..models.lounge import Airport, CardLoungeRule, Lounge, LoungeAcceptance, LoungeProgram
 from .lounge_directory import AIRPORTS, LOUNGES, SOURCES
 
@@ -29,6 +29,9 @@ SBI_SETS_EXCERPT = ("Set A: Air India SBI Platinum, BPCL SBI OCTANE, Doctor's SB
                     "Paytm SELECT, SBI Card MILES. Set B: the PRIME cards, Krisflyer, Titan, Tata SELECT cards "
                     "(w.e.f. 10 Jan'26).")
 
+TATA_NEU_NOTE = ("Is yours Tata Neu Plus or Infinity? Their lounge rules differ. "
+                 "If it's Infinity, switch it in My Cards to the Tata Neu Infinity card.")
+
 INDIANOIL_NOTE = ("Only the IndianOil Axis Premium card is in Axis's lounge programme. "
                   "If your card says Premium, switch it in My Cards.")
 
@@ -37,6 +40,11 @@ CATALOGUE_CARDS = [
     {"bank_code": "axis", "bank_name": "Axis Bank", "name": "IndianOil Axis Bank Premium Credit Card",
      "card_type": "credit", "annual_fee": 1000, "reward_type": "miles",
      "terms_url": "https://www.axis.bank.in/cards/credit-card/indianoil-premium-credit-card"},
+    {"bank_code": "hdfc", "bank_name": "HDFC Bank", "name": "Tata Neu Infinity HDFC Bank Credit Card",
+     "card_type": "credit", "annual_fee": 1499, "reward_type": "points", "base_reward_rate": 1.5,
+     "terms_url": "https://www.hdfc.bank.in/credit-cards/tata-neu-infinity-hdfc-bank-credit-card",
+     # Keep the Tata brand rewards users had on the generic card, so switching doesn't lose them
+     "copy_benefits_from": "Tata Neu HDFC Bank Credit Card"},
 ]
 
 # Corrections to rules seeded by an earlier release. Applied only to rows no admin has
@@ -45,6 +53,7 @@ SEED_UPDATES = {
     "hdfc-diners-privilege-domestic-2026-07": {"lounge_set": "hdfc_diners_privilege"},
     "hdfc-diners-privilege-international-2026-07": {"lounge_set": "hdfc_diners_privilege"},
     "axis-indianoil-none": {"notes": INDIANOIL_NOTE},
+    "tata-neu-hdfc-domestic-variant": {"notes": TATA_NEU_NOTE},
 }
 
 PROGRAMS = [
@@ -163,7 +172,31 @@ RULES = [
         "source_url": "https://www.businesstoday.in/personal-finance/banking/story/"
                       "hdfc-bank-tata-neu-infinity-credit-card-lounge-access-revised-spend-milestones-476982-2025-05-20",
         "source_excerpt": "cumulative retail spends of ₹50,000 or more within a single calendar quarter",
-        "notes": "Is yours Tata Neu Plus or Infinity? Their lounge rules differ.",
+        "notes": TATA_NEU_NOTE,
+    },
+    {
+        "seed_key": "tata-neu-infinity-domestic-2025-06",
+        "card": "Tata Neu Infinity HDFC Bank Credit Card", "program": "hdfc_voucher",
+        "scope": "domestic_airport", "visits": 2, "period": "quarter",
+        "spend_condition": {"amount": 50000, "window": "previous_period"},
+        "unlock_model": "spend_gated", "effective_from": date(2025, 6, 10),
+        "confidence": "official_unverified",
+        "source_url": "https://www.businesstoday.in/personal-finance/banking/story/"
+                      "hdfc-bank-tata-neu-infinity-credit-card-lounge-access-revised-spend-milestones-476982-2025-05-20",
+        "source_excerpt": "cumulative retail spends of ₹50,000 or more within a single calendar quarter",
+        "notes": "From press reports of HDFC's June 2025 change; HDFC's site blocks automatic checks. "
+                 "Vouchers arrive by SMS and email after the quarter in which you spend ₹50,000.",
+    },
+    {
+        "seed_key": "tata-neu-infinity-international-pp",
+        "card": "Tata Neu Infinity HDFC Bank Credit Card", "program": "priority_pass",
+        "scope": "international_airport", "visits": 4, "period": "year",
+        "confidence": "secondary_only", "needs_check": True,
+        "source_url": "https://blog.monzy.co/benefits/tata-neu-infinity-hdfc-credit-card-lounge-access",
+        "source_excerpt": "Priority Pass, on request; about 4 international lounge visits a year "
+                          "(third-party guides differ on the exact number).",
+        "notes": "International lounges abroad via a Priority Pass you request from HDFC (Visa variant). "
+                 "Not yet confirmed from HDFC's own terms.",
     },
     {
         "seed_key": "swiggy-hdfc-domestic-unconfirmed",
@@ -295,8 +328,16 @@ def seed_catalogue_cards(db: Session) -> int:
                 or db.query(Bank).filter(func.lower(Bank.name) == data["bank_name"].lower()).first())
         if bank is None:
             continue
-        fields = {k: v for k, v in data.items() if k not in ("bank_code", "bank_name")}
-        db.add(Card(bank_id=bank.id, **fields))
+        fields = {k: v for k, v in data.items() if k not in ("bank_code", "bank_name", "copy_benefits_from")}
+        card = Card(bank_id=bank.id, **fields)
+        db.add(card)
+        db.flush()
+        source = _find_card(db, data["copy_benefits_from"]) if data.get("copy_benefits_from") else None
+        for benefit in (source.ecosystem_benefits if source else []):
+            if benefit.is_active:
+                db.add(CardEcosystemBenefit(card_id=card.id, brand_id=benefit.brand_id,
+                                            benefit_rate=benefit.benefit_rate, benefit_type=benefit.benefit_type,
+                                            description=benefit.description, is_active=True))
         added += 1
     db.flush()
     return added
