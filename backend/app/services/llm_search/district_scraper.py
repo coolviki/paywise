@@ -13,6 +13,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .base import RestaurantOffer, Platform, PLATFORM_INFO
+from .district_index import get_district_index
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,11 @@ class DistrictScraper:
         }
 
         district_city = city_map.get(city.lower(), city.lower())
+
+        # Sitemap index: District slugs often can't be guessed from the name
+        slug = await get_district_index().find(client, restaurant_name, district_city)
+        if slug:
+            return f"{self.BASE_URL}/dining/{district_city}/{slug}"
 
         # Try to search via the dining listing page
         try:
@@ -351,11 +357,9 @@ class DistrictScraper:
 
             seen_bank_offers = set()
             for offer_text in bank_matches:
-                # Decode unicode escapes (₹ is \u20b9)
-                try:
-                    offer_text = offer_text.encode('utf-8').decode('unicode_escape')
-                except:
-                    pass
+                # Decode unicode escapes (₹ is \u20b9). Only touch the \uXXXX
+                # sequences: unicode_escape on the whole string mangles a literal ₹.
+                offer_text = re.sub(r'\\u([0-9a-fA-F]{4})', lambda m: chr(int(m.group(1), 16)), offer_text)
 
                 # Skip if we've seen this exact text
                 if offer_text in seen_bank_offers:
