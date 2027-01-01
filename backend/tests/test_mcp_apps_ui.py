@@ -5,6 +5,7 @@ APP_MIME = "text/html;profile=mcp-app"
 EXPECTED = {
     "recommend_card": "ui://paywise/card-ranking.html",
     "get_restaurant_offers": "ui://paywise/restaurant-offers.html",
+    "get_lounge_access": "ui://paywise/lounge-access.html",
 }
 
 

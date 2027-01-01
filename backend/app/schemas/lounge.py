@@ -13,15 +13,15 @@ Confidence = Literal["official_verified", "official_unverified", "official_confl
 
 class SpendCondition(BaseModel):
     amount: int = Field(gt=0)
-    window: Literal["previous_period", "current_period", "rolling_months"] = "previous_period"
+    window: Literal["previous_period", "current_period", "rolling_months", "previous_calendar_months"] = "previous_period"
     months: Optional[int] = Field(default=None, ge=1, le=12)
     offset_day: Optional[int] = Field(default=None, ge=2, le=28)
     excludes: List[str] = []
 
     @model_validator(mode="after")
     def _months_for_rolling(self):
-        if self.window == "rolling_months" and not self.months:
-            raise ValueError("months is required for a rolling_months window")
+        if self.window in ("rolling_months", "previous_calendar_months") and not self.months:
+            raise ValueError(f"months is required for a {self.window} window")
         return self
 
 

@@ -1,6 +1,6 @@
 # Lounge Access Module — Design
 
-**Status:** Phase 1 implemented (Jan 2027) · **Date:** 1 January 2027 · **Scope:** PayWise backend, web app, MCP connector · **Mockups:** https://claude.ai/artifact/AE8o6tvBe8nnCvzMzdMMi7
+**Status:** Phases 1–2 implemented (Jan 2027) · **Date:** 1 January 2027 · **Scope:** PayWise backend, web app, MCP connector · **Mockups:** https://claude.ai/artifact/AE8o6tvBe8nnCvzMzdMMi7
 
 For any logged-in user, tell them which of their saved cards get them into an airport
 (or railway) lounge for free, right now and for a given trip — how many visits are
@@ -368,6 +368,18 @@ accepts that rule's programme or lounge set on the travel date.
 | `GET /api/lounge/airports/search?q=` | airport search |
 | `GET /api/lounge/airports/{iata}/lounges?terminal=&kind=&date=` | lounges at that airport, each with **the user's cards ranked** for that lounge |
 | `GET /api/lounge/lounges/{id}` | one lounge: how to get in with each card, last verified, report button |
+
+### As built (Phase 2, Jan 2027)
+- Terminals are a column on `lounges` rather than their own table; the terminal picker is
+  derived from the lounges at the airport.
+- Starter data: 15 airports (DEL, BOM, BLR, HYD, MAA, CCU, AMD, PNQ, GOI, GOX, COK, JAI, LKO,
+  GAU, IXC), 49 departure lounges, 134 listings from six official lists (Mastercard India via
+  Utkarsh Bank, 29 Jan 2026; Visa India; HDFC Diners Club Privilege; Axis Set A / Set B; SBI
+  Set A, w.e.f. 10 Jan 2026). Arrival-only lounges are left out. India only.
+- Cards not on a lounge's list are shown as "not confirmed here" (user decision), below the
+  confirmed ones; unchecked cards last.
+- The Axis list says its programme ran until 31 Aug 2025 and HDFC's Diners list predates the
+  July 2026 voucher switch; both are kept with that caveat in their notes.
 
 ## 11. How users get into the lounge flow
 

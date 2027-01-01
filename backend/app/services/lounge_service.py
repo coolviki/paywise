@@ -4,6 +4,8 @@
 database, no network, no LLM, so answers are reproducible and unit-tested.
 `lounge_status_for_user` loads one user's cards and rules and evaluates each.
 """
+import math
+import re
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -11,7 +13,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session, joinedload
 
-from ..models.lounge import CardLoungeRule
+from ..models.lounge import Airport, CardLoungeRule, Lounge, LoungeAcceptance
 from .recommendation_service import load_user_payment_methods
 
 ELIGIBLE = "eligible"
@@ -55,6 +57,11 @@ def spend_window(rule, access_date: date) -> Optional[Tuple[date, date]]:
     if window == "rolling_months":
         months = int(cond.get("months") or 3)
         return _add_months(access_date, -months), access_date - timedelta(days=1)
+    if window == "previous_calendar_months":
+        # e.g. Axis: "the last three calendar months" before the month you travel
+        month_start = date(access_date.year, access_date.month, 1)
+        months = int(cond.get("months") or 3)
+        return _add_months(month_start, -months), month_start - timedelta(days=1)
 
     bounds = period_bounds(rule.period or "quarter", access_date)
     if bounds is None:
@@ -128,6 +135,7 @@ def _access_item(rule, today: date, travel: date) -> dict:
         "scope_label": SCOPE_LABELS.get(rule.scope, rule.scope),
         "status": status,
         "program": program.code if program else None,
+        "lounge_set": rule.lounge_set,
         "program_name": program.name if program else None,
         "access_method": program.access_method if program else None,
         "how_to_use": [s for s in (program.how_to_use or "").splitlines() if s.strip()] if program else [],
@@ -270,4 +278,161 @@ def lounge_status_for_user(db: Session, user_id: UUID, today: Optional[date] = N
         "travel_date": (travel_date or today).isoformat(),
         "summary": summary,
         "cards": results,
+    }
+
+
+# ------------------------------------------------------------------- airports
+
+SIDE_SCOPES = {"domestic": "domestic_airport", "international": "international_airport"}
+AT_AIRPORT_KM = 3.0
+MATCH_RANK = {"confirmed": 0, "not_confirmed": 1, "unknown": 2}
+
+
+def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = math.radians(lat2 - lat1), math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def _airport_dict(a: Airport, distance_km: Optional[float] = None) -> dict:
+    d = {"iata": a.iata, "name": a.name, "city": a.city, "lat": a.lat, "lng": a.lng}
+    if distance_km is not None:
+        d["distance_km"] = round(distance_km, 1)
+        d["at_airport"] = distance_km <= AT_AIRPORT_KM
+    return d
+
+
+def nearest_airports(db: Session, lat: float, lng: float, limit: int = 3, max_km: float = 150) -> List[dict]:
+    """Closest airports we have lounge data for. The location isn't stored."""
+    airports = db.query(Airport).filter(Airport.is_active == True).all()  # noqa: E712 - small table
+    ranked = sorted(((haversine_km(lat, lng, a.lat, a.lng), a) for a in airports), key=lambda x: x[0])
+    return [_airport_dict(a, d) for d, a in ranked if d <= max_km][:limit]
+
+
+def search_airports(db: Session, query: str, limit: int = 5) -> List[dict]:
+    """Match an IATA code, airport name, city or alias ("DEL", "Delhi", "Kempegowda", "bombay")."""
+    q = re.sub(r"\s+", " ", (query or "").strip().lower())
+    q = re.sub(r"\b(airport|international|intl|terminal|t\d\w?)\b", "", q).strip()
+    if not q:
+        return []
+    scored = []
+    for a in db.query(Airport).filter(Airport.is_active == True).all():  # noqa: E712
+        names = [a.iata.lower(), a.name.lower(), a.city.lower(), *(x.lower() for x in a.aliases or [])]
+        if q == a.iata.lower():
+            score = 0
+        elif any(n == q for n in names):
+            score = 1
+        elif any(q in n for n in names) or any(n in q for n in names[2:]):
+            score = 2
+        else:
+            continue
+        scored.append((score, a.iata, a))
+    return [_airport_dict(a) for _, _, a in sorted(scored)[:limit]]
+
+
+def _terminal_sort_key(t: str):
+    m = re.match(r"T?(\d+)(.*)", t)
+    return (0, int(m.group(1)), m.group(2)) if m else (1, 0, t)
+
+
+def _acceptance_in_force(acc: LoungeAcceptance, on: date) -> bool:
+    return (acc.effective_from is None or acc.effective_from <= on) and (acc.effective_to is None or on < acc.effective_to)
+
+
+def _accepting(lounge: Lounge, item: dict, on: date) -> Optional[LoungeAcceptance]:
+    for acc in lounge.acceptances:
+        if not _acceptance_in_force(acc, on):
+            continue
+        if acc.lounge_set and acc.lounge_set == item.get("lounge_set"):
+            return acc
+        if acc.lounge_set is None and acc.program is not None and acc.program.code == item.get("program"):
+            return acc
+    return None
+
+
+def _card_at_lounge(card: dict, lounge: Lounge, on: date) -> Optional[dict]:
+    """How one of the user's cards fares at one lounge, or None if it has no access there."""
+    base = {"card_id": card["card_id"], "card_name": card["card_name"], "bank": card["bank"]}
+    if not card["checked"]:
+        return {**base, "status": UNKNOWN, "match": "unknown", "headline": card["headline"],
+                "visits_label": None, "how_to_use": [], "program_name": None, "spend_text": None,
+                "accepted_via": None, "warnings": []}
+    item = next((a for a in card["access"] if a["scope"] == SIDE_SCOPES[lounge.side]), None)
+    if item is None or item["status"] == NOT_OFFERED:
+        return None
+    entry = {**base, "status": item["status"], "visits_label": item["visits_label"],
+             "how_to_use": item["how_to_use"], "program_name": item["program_name"],
+             "spend_text": (item.get("spend") or {}).get("text"), "warnings": card["warnings"],
+             "accepted_via": None}
+    if item["status"] == UNKNOWN:
+        return {**entry, "match": "unknown", "headline": item["notes"] or card["headline"]}
+    acc = _accepting(lounge, item, on)
+    if acc:
+        entry["match"] = "confirmed"
+        entry["accepted_via"] = {"source_url": acc.source_url, "excerpt": acc.source_excerpt,
+                                 "notes": acc.notes, "confidence": acc.confidence}
+    else:
+        entry["match"] = "not_confirmed"
+    if item["status"] == ELIGIBLE:
+        entry["headline"] = f"Free · {item['visits_label'].lower() if item['visits_label'] != 'Unlimited' else 'unlimited'}"
+    else:
+        entry["headline"] = entry["spend_text"]
+    return entry
+
+
+def _entry_sort_key(e: dict):
+    return (MATCH_RANK[e["match"]], STATUS_RANK[e["status"]], e["visits_label"] != "Unlimited", e["card_name"])
+
+
+def airport_lounges_for_user(db: Session, user_id: UUID, iata: str, side: Optional[str] = None,
+                             terminal: Optional[str] = None, today: Optional[date] = None,
+                             travel_date: Optional[date] = None) -> Optional[dict]:
+    """The lounges at one airport, each with the user's cards ranked: confirmed there
+    first, then cards with lounge access that this lounge's lists don't confirm, then
+    cards we haven't checked. None if the airport isn't known."""
+    airport = db.query(Airport).filter(Airport.iata == iata.upper()).first()
+    if airport is None:
+        return None
+    today = today or date.today()
+    travel = travel_date or today
+    side = side if side in SIDE_SCOPES else "domestic"
+
+    lounges = (
+        db.query(Lounge)
+        .options(joinedload(Lounge.acceptances).joinedload(LoungeAcceptance.program))
+        .filter(Lounge.airport_id == airport.id, Lounge.status == "active")
+        .all()
+    )
+    lounges = [l for l in lounges if (l.effective_from is None or l.effective_from <= travel)
+               and (l.effective_to is None or travel < l.effective_to)]
+    terminals = sorted({l.terminal for l in lounges if l.side == side}, key=_terminal_sort_key)
+    if terminal:
+        wanted = terminal.strip().lower()
+        wanted = f"t{wanted}" if wanted.isdigit() else wanted  # "3" -> "t3"
+        terminal = {t.lower(): t for t in terminals}.get(wanted)  # unknown terminal -> all
+    shown = [l for l in lounges if l.side == side and (terminal is None or l.terminal == terminal)]
+
+    status = lounge_status_for_user(db, user_id, today=today, travel_date=travel)
+    results = []
+    for lounge in shown:
+        entries = [e for e in (_card_at_lounge(c, lounge, travel) for c in status["cards"]) if e]
+        entries.sort(key=_entry_sort_key)
+        results.append({
+            "id": str(lounge.id), "key": lounge.key, "name": lounge.name, "terminal": lounge.terminal,
+            "side": lounge.side, "operator": lounge.operator,
+            "cards": entries,
+            "counts": {m: sum(1 for e in entries if e["match"] == m) for m in MATCH_RANK},
+            "cards_without_access": len(status["cards"]) - len(entries),
+        })
+    results.sort(key=lambda r: (-r["counts"]["confirmed"], _terminal_sort_key(r["terminal"]), r["name"]))
+    return {
+        "airport": _airport_dict(airport),
+        "side": side,
+        "terminal": terminal,
+        "terminals": terminals,
+        "travel_date": travel.isoformat(),
+        "lounges": results,
+        "your_cards": len(status["cards"]),
     }

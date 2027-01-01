@@ -21,7 +21,14 @@ from ..schemas.lounge import (
     LoungeRuleResponse,
     LoungeRuleSupersede,
 )
-from ..services.lounge_service import evaluate_card, in_force, lounge_status_for_user
+from ..services.lounge_service import (
+    airport_lounges_for_user,
+    evaluate_card,
+    in_force,
+    lounge_status_for_user,
+    nearest_airports,
+    search_airports,
+)
 
 router = APIRouter()
 admin_router = APIRouter()
@@ -37,6 +44,43 @@ async def my_cards_lounge_access(
 ):
     """Lounge access for each of the signed-in user's cards, best first."""
     return lounge_status_for_user(db, current_user.id, travel_date=travel_date)
+
+
+@router.get("/airports/nearby")
+async def airports_nearby(
+    lat: float = Query(..., ge=-90, le=90),
+    lng: float = Query(..., ge=-180, le=180),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Closest airports with lounge data. `at_airport` is true within 3 km. Not stored."""
+    return {"airports": nearest_airports(db, lat, lng)}
+
+
+@router.get("/airports/search")
+async def airports_search(
+    q: str = Query(..., min_length=2, max_length=80),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return {"airports": search_airports(db, q)}
+
+
+@router.get("/airports/{iata}")
+async def airport_lounges(
+    iata: str,
+    side: str = Query("domestic", pattern="^(domestic|international)$"),
+    terminal: Optional[str] = Query(None, max_length=20),
+    travel_date: Optional[date] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Lounges at an airport, each with the signed-in user's cards ranked."""
+    result = airport_lounges_for_user(db, current_user.id, iata, side=side, terminal=terminal,
+                                      travel_date=travel_date)
+    if result is None:
+        raise HTTPException(status_code=404, detail="We don't have lounge data for that airport yet")
+    return result
 
 
 # ----------------------------------------------------------------- admin

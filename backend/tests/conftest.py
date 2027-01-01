@@ -125,3 +125,62 @@ def call_tool(client, api_key, name, arguments=None):
     if "structuredContent" in result:
         return result["structuredContent"]
     return json.loads(result["content"][0]["text"])
+
+
+# --------------------------------------------------------------- lounge access
+# The 11 cards from the design doc's worked example, with catalogue names and networks
+CATALOGUE = {
+    "hdfc": ("HDFC Bank", [
+        ("Tata Neu HDFC Bank Credit Card", "visa"), ("Swiggy HDFC Bank Credit Card", "visa"),
+        ("HDFC Diners Club Privilege", "rupay"), ("HDFC Diners Club Black Metal Edition", "rupay"),
+    ]),
+    "sbi": ("State Bank of India", [("SimplyCLICK SBI Card", "visa"), ("Ola Money SBI Credit Card", "visa")]),
+    "axis": ("Axis Bank", [
+        ("Airtel Axis Bank Credit Card", "visa"), ("Flipkart Axis Bank Credit Card", "visa"),
+        ("Axis Bank Indian Oil Credit Card", "visa"),
+    ]),
+    "icici": ("ICICI Bank", [("Amazon Pay ICICI Bank Credit Card", "visa")]),
+    "amex": ("American Express", [("American Express Membership Rewards Credit Card", "amex")]),
+    "hsbc": ("HSBC", [("HSBC Premier Credit Card", "mastercard"), ("HSBC Live+ Credit Card", "visa")]),
+}
+WORKED_EXAMPLE = [
+    "Tata Neu HDFC Bank Credit Card", "Swiggy HDFC Bank Credit Card", "HDFC Diners Club Privilege",
+    "SimplyCLICK SBI Card", "Ola Money SBI Credit Card", "Airtel Axis Bank Credit Card",
+    "Flipkart Axis Bank Credit Card", "Axis Bank Indian Oil Credit Card", "Amazon Pay ICICI Bank Credit Card",
+    "American Express Membership Rewards Credit Card", "HSBC Premier Credit Card",
+]
+
+
+@pytest.fixture
+def lounge(db):
+    """Catalogue with the 11 worked-example cards (+ a couple more), lounge data seeded.
+    vikram holds the 11, priya two HSBC cards, admin none."""
+    from app.services.lounge_seed import seed_lounge_data
+
+    cards = {}
+    for code, (bank_name, entries) in CATALOGUE.items():
+        bank = Bank(name=bank_name, code=code)
+        db.add(bank)
+        db.flush()
+        for name, network in entries:
+            c = Card(bank_id=bank.id, name=name, card_type="credit", card_network=network,
+                     reward_type="points", base_reward_rate=Decimal("1"))
+            db.add(c)
+            db.flush()
+            cards[name] = c
+
+    def user(email, card_names, is_admin=False):
+        u = User(email=email, name=email.split("@")[0], auth_provider="google", is_admin=is_admin)
+        db.add(u)
+        db.flush()
+        for n in card_names:
+            db.add(PaymentMethod(user_id=u.id, card_id=cards[n].id, bank_id=cards[n].bank_id,
+                                 payment_type="credit_card", is_active=True))
+        return u
+
+    vikram = user("vikram@example.com", WORKED_EXAMPLE)
+    priya = user("priya@example.com", ["HSBC Premier Credit Card", "HSBC Live+ Credit Card"])
+    admin = user("admin@example.com", [], is_admin=True)
+    db.commit()
+    seeded = seed_lounge_data(db)
+    return {"cards": cards, "vikram": vikram, "priya": priya, "admin": admin, "seeded": seeded}

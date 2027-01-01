@@ -5,7 +5,7 @@ from .offer import Offer, OfferFetchLog, RecommendationLog, LLMPrompt, Configura
 from .pending import PendingEcosystemChange, PendingBrandChange, PendingCardChange
 from .campaign import Campaign, PendingCampaign
 from .mcp_key import McpApiKey
-from .lounge import LoungeProgram, CardLoungeRule
+from .lounge import LoungeProgram, CardLoungeRule, Airport, Lounge, LoungeAcceptance
 
 __all__ = [
     "User",
@@ -31,4 +31,7 @@ __all__ = [
     "McpApiKey",
     "LoungeProgram",
     "CardLoungeRule",
+    "Airport",
+    "Lounge",
+    "LoungeAcceptance",
 ]

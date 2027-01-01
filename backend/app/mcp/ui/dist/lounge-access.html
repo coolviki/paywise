@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>PayWise lounge access</title>
+<style>:root {
+  color-scheme: light dark;
+  --pw-bg: var(--color-background-primary, #ffffff);
+  --pw-bg-2: var(--color-background-secondary, #f6f5f1);
+  --pw-text: var(--color-text-primary, #1f1e1c);
+  --pw-text-2: var(--color-text-secondary, #5f5e5a);
+  --pw-text-3: var(--color-text-tertiary, #888780);
+  --pw-border: var(--color-border-secondary, rgba(31, 30, 28, 0.12));
+  --pw-border-strong: var(--color-border-primary, rgba(31, 30, 28, 0.25));
+  --pw-accent: var(--color-text-info, #185fa5);
+  --pw-accent-bg: var(--color-background-info, #e6f1fb);
+  --pw-good: var(--color-text-success, #27500a);
+  --pw-good-bg: var(--color-background-success, #eaf3de);
+  --pw-warn: var(--color-text-warning, #633806);
+  --pw-warn-bg: var(--color-background-warning, #faeeda);
+  --pw-radius: var(--border-radius-lg, 12px);
+  --pw-radius-sm: var(--border-radius-md, 8px);
+  --pw-font: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --pw-bg: var(--color-background-primary, #262624);
+    --pw-bg-2: var(--color-background-secondary, #30302e);
+    --pw-text: var(--color-text-primary, #f1efe8);
+    --pw-text-2: var(--color-text-secondary, #b4b2a9);
+    --pw-text-3: var(--color-text-tertiary, #888780);
+    --pw-border: var(--color-border-secondary, rgba(241, 239, 232, 0.14));
+    --pw-border-strong: var(--color-border-primary, rgba(241, 239, 232, 0.28));
+    --pw-accent: var(--color-text-info, #85b7eb);
+    --pw-accent-bg: var(--color-background-info, #0c447c);
+    --pw-good: var(--color-text-success, #c0dd97);
+    --pw-good-bg: var(--color-background-success, #27500a);
+    --pw-warn: var(--color-text-warning, #fac775);
+    --pw-warn-bg: var(--color-background-warning, #412402);
+  }
+}
+:root[data-theme="dark"] {
+  --pw-bg: var(--color-background-primary, #262624);
+  --pw-bg-2: var(--color-background-secondary, #30302e);
+  --pw-text: var(--color-text-primary, #f1efe8);
+  --pw-text-2: var(--color-text-secondary, #b4b2a9);
+  --pw-text-3: var(--color-text-tertiary, #888780);
+  --pw-border: var(--color-border-secondary, rgba(241, 239, 232, 0.14));
+  --pw-border-strong: var(--color-border-primary, rgba(241, 239, 232, 0.28));
+  --pw-accent: var(--color-text-info, #85b7eb);
+  --pw-accent-bg: var(--color-background-info, #0c447c);
+  --pw-good: var(--color-text-success, #c0dd97);
+  --pw-good-bg: var(--color-background-success, #27500a);
+  --pw-warn: var(--color-text-warning, #fac775);
+  --pw-warn-bg: var(--color-background-warning, #412402);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; }
+body { font-family: var(--pw-font); color: var(--pw-text); font-size: 14px; line-height: 1.45; }
+.card { background: var(--pw-bg); border: 1px solid var(--pw-border); border-radius: var(--pw-radius); padding: 14px 16px; }
+.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.title { margin: 0; font-size: 16px; font-weight: 600; }
+.sub { margin: 2px 0 0; font-size: 12.5px; color: var(--pw-text-2); }
+.brand { font-size: 11px; color: var(--pw-text-3); white-space: nowrap; letter-spacing: 0.02em; }
+.hero { display: flex; gap: 10px; align-items: flex-start; background: var(--pw-good-bg); color: var(--pw-good); border-radius: var(--pw-radius-sm); padding: 10px 12px; margin-bottom: 12px; font-size: 13px; }
+.hero b { display: block; font-weight: 600; }
+.hero .ico { font-size: 18px; line-height: 1; }
+.warn { display: flex; gap: 10px; align-items: flex-start; background: var(--pw-warn-bg); color: var(--pw-warn); border-radius: var(--pw-radius-sm); padding: 10px 12px; margin-bottom: 12px; font-size: 12.5px; }
+.warn b { display: block; font-weight: 600; }
+.warn .ico { font-size: 16px; line-height: 1.2; }
+.warn button { color: inherit; border-color: currentColor; white-space: nowrap; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; }
+.tile { border: 1px solid var(--pw-border); border-radius: var(--pw-radius-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tile.best { border: 2px solid var(--pw-accent); padding: 9px 11px; }
+.plat { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; }
+.dot { width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 600; flex: none; }
+.dot.swiggy_dineout { background: #fae8dc; color: #8a3a0c; }
+.dot.eazydiner { background: #e1f5ee; color: #085041; }
+.dot.district { background: #eeedfe; color: #3c3489; }
+.dot.other { background: var(--pw-bg-2); color: var(--pw-text-2); }
+.big { font-size: 20px; font-weight: 650; margin: 2px 0 0; overflow-wrap: anywhere; }
+.big.text { font-size: 14.5px; font-weight: 600; }
+.muted { font-size: 12px; color: var(--pw-text-2); margin: 0; overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.chip { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: var(--pw-bg-2); color: var(--pw-text-2); }
+.chip.mine { background: var(--pw-accent-bg); color: var(--pw-accent); font-weight: 600; }
+.code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; padding: 1px 6px; border: 1px dashed var(--pw-border-strong); border-radius: 6px; }
+.foot { border-top: 1px solid var(--pw-border); margin-top: 12px; padding-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--pw-text-2); }
+.foot b { color: var(--pw-text); font-weight: 600; }
+button, .linkbtn { font: inherit; font-size: 12.5px; color: var(--pw-text); background: transparent; border: 1px solid var(--pw-border-strong); border-radius: var(--pw-radius-sm); padding: 5px 10px; cursor: pointer; }
+button:hover, .linkbtn:hover { background: var(--pw-bg-2); }
+.tile .linkbtn { align-self: flex-start; margin-top: 6px; padding: 3px 8px; font-size: 12px; }
+.rows { display: flex; flex-direction: column; }
+.row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 4px; border-top: 1px solid var(--pw-border); }
+.row:first-child { border-top: none; }
+.row.top { background: var(--pw-good-bg); border-radius: var(--pw-radius-sm); border-top: none; padding: 10px 8px; }
+.row.top + .row { border-top: none; }
+.rank { width: 24px; height: 24px; border-radius: 50%; background: var(--pw-bg-2); color: var(--pw-text-2); font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+.row.top .rank { background: var(--pw-good); color: var(--pw-good-bg); }
+.cname { font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmeta { font-size: 12px; color: var(--pw-text-2); }
+.rate { text-align: right; }
+.rate .pct { font-weight: 650; font-size: 15px; }
+.rate .amt { font-size: 12px; color: var(--pw-text-2); }
+.row.top .cmeta, .row.top .rate .amt { color: var(--pw-good); }
+.state { text-align: center; padding: 22px 8px; color: var(--pw-text-2); font-size: 13px; }
+.spinner { width: 22px; height: 22px; margin: 0 auto 10px; border-radius: 50%; border: 2.5px solid var(--pw-border); border-top-color: var(--pw-accent); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.skel { height: 74px; border-radius: var(--pw-radius-sm); background: var(--pw-bg-2); animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.55; } }
+.chip.good { background: var(--pw-good-bg); color: var(--pw-good); font-weight: 600; }
+.chip.warn { background: var(--pw-warn-bg); color: var(--pw-warn); font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>(()=>{var M="2026-01-26";function L({name:e,version:n,onToolInput:i,onToolResult:a,onCancelled:s}){let r=window.parent,c=r&&r!==window,d=1,u=new Map,p=o=>c&&r.postMessage({jsonrpc:"2.0",...o},"*");function w(o,l){let f=d++;return p({id:f,method:o,params:l}),new Promise((B,x)=>{u.set(f,{resolve:B,reject:x}),setTimeout(()=>{u.delete(f)&&x(new Error(`${o} timed out`))},15e3)})}let k=(o,l)=>p({method:o,params:l});function T(o){o.method==="ui/resource-teardown"||o.method==="ping"?p({id:o.id,result:{}}):p({id:o.id,error:{code:-32601,message:`Method not found: ${o.method}`}})}window.addEventListener("message",o=>{if(c&&o.source!==r)return;let l=o.data;if(!(!l||l.jsonrpc!=="2.0")){if(l.id!=null&&!l.method){let f=u.get(l.id);if(!f)return;u.delete(l.id),l.error?f.reject(new Error(l.error.message||"Request failed")):f.resolve(l.result);return}if(l.id!=null&&l.method)return T(l);switch(l.method){case"ui/notifications/tool-input":i&&i(l.params?.arguments||{});break;case"ui/notifications/tool-result":a&&a(P(l.params));break;case"ui/notifications/tool-cancelled":s&&s(l.params);break;case"ui/notifications/host-context-changed":E(l.params);break}}});let $=0,C=null;function _(){let o=Math.ceil(document.documentElement.getBoundingClientRect().height);o&&o!==$&&($=o,k("ui/notifications/size-changed",{height:o}))}typeof ResizeObserver<"u"&&new ResizeObserver(()=>{clearTimeout(C),C=setTimeout(_,30)}).observe(document.documentElement);async function z(){if(!c)return null;let o=await w("ui/initialize",{appInfo:{name:e,version:n},appCapabilities:{},protocolVersion:M});return E(o?.hostContext),k("ui/notifications/initialized",{}),_(),o}return{embedded:c,connect:z,openLink:o=>w("ui/open-link",{url:o}).catch(()=>window.open(o,"_blank","noopener")),sendMessage:o=>w("ui/message",{role:"user",content:[{type:"text",text:o}]}).catch(()=>null)}}function P(e){if(!e)return null;if(e.structuredContent)return e.structuredContent;let n=(e.content||[]).find(i=>i.type==="text")?.text;if(!n)return null;try{return JSON.parse(n)}catch{return null}}function E(e){if(!e)return;let n=document.documentElement;(e.theme==="light"||e.theme==="dark")&&(n.dataset.theme=e.theme,n.style.colorScheme=e.theme);let i=e.styles?.variables;if(i)for(let[s,r]of Object.entries(i))s.startsWith("--")&&typeof r=="string"&&r&&n.style.setProperty(s,r);let a=e.styles?.css?.fonts;if(a&&!document.getElementById("host-fonts")){let s=document.createElement("style");s.id="host-fonts",s.textContent=a,document.head.appendChild(s)}if(e.safeAreaInsets){let{top:s=0,right:r=0,bottom:c=0,left:d=0}=e.safeAreaInsets;document.body.style.padding=`${s}px ${r}px ${c}px ${d}px`}}function t(e,n={},...i){let a=document.createElement(e);for(let[s,r]of Object.entries(n||{}))r==null||r===!1||(s==="class"?a.className=r:s.startsWith("on")&&typeof r=="function"?a.addEventListener(s.slice(2),r):a.setAttribute(s,r));for(let s of i.flat())s==null||s===!1||a.appendChild(typeof s=="string"||typeof s=="number"?document.createTextNode(String(s)):s);return a}function R(e){try{let n=new URL(e);return n.protocol==="https:"||n.protocol==="http:"?n.href:null}catch{return null}}var g=document.getElementById("root"),h={},S=!1,m={eligible:{label:"Free",cls:"good"},conditional:{label:"Spend-based",cls:"warn"},unknown:{label:"Check",cls:""},not_offered:{label:"None",cls:""}};function y(e,n){return t("span",{class:`chip ${n||""}`},e)}function v(e,n){return t("div",{class:"head"},t("div",{},t("p",{class:"title"},e),n&&t("p",{class:"sub"},n)),t("span",{class:"brand"},"PayWise"))}function N(e,n){let i=R(e?.app_url);return i&&t("button",{class:"linkbtn",onclick:()=>n.openLink(i)},"Open in PayWise \u2197")}function j(e,n){let i=m[e.status]||m.unknown,a=e.match==="confirmed",s=a?y(i.label,i.cls):y(e.match==="unknown"?"Check":"Not confirmed here","");return t("div",{class:`row${n===0&&a&&e.status==="eligible"?" top":""}`},t("span",{class:"rank"},String(n+1)),t("div",{style:"min-width:0"},t("div",{class:"cname"},e.card_name),t("div",{class:"cmeta"},e.headline||"")),t("div",{class:"rate"},s))}function A(e,n){let i=e.airport_lounges,a=[i.airport.iata,i.terminal,i.side==="international"?"International":"Domestic"].filter(Boolean).join(" \xB7 "),s=[v(`Lounges at ${i.airport.name}`,a)],r=i.lounges||[];r.length||s.push(t("div",{class:"state"},"No lounges on our lists for that terminal yet."));for(let c of r.slice(0,4)){let d=(c.cards||[]).slice(0,4);s.push(t("div",{class:"tile",style:"margin-bottom:10px"},t("div",{class:"plat"},`${c.name} \xB7 ${c.terminal}`),d.length?t("div",{class:"rows"},d.map(j)):t("p",{class:"muted"},"None of your cards are on this lounge's lists."),c.cards.length>d.length?t("p",{class:"muted"},`+${c.cards.length-d.length} more of your cards to check`):null,c.cards_without_access?t("p",{class:"muted"},`${c.cards_without_access} of your cards have no access here`):null))}s.push(t("div",{class:"foot"},t("span",{},r.length>4?`+${r.length-4} more lounges`:"From the banks' and networks' lounge lists"),N(e,n))),g.replaceChildren(t("div",{class:"card"},s))}function W(e,n){let i=e.summary||{},a=[v("Your lounge access",`${i.eligible||0} free now \xB7 ${i.conditional||0} spend-based`)],s=(e.cards||[]).filter(c=>c.status!=="not_offered").slice(0,6);s.length?a.push(t("div",{class:"rows"},s.map((c,d)=>{let u=m[c.status]||m.unknown;return t("div",{class:`row${d===0&&c.status==="eligible"?" top":""}`},t("span",{class:"rank"},String(d+1)),t("div",{style:"min-width:0"},t("div",{class:"cname"},c.card_name),t("div",{class:"cmeta"},c.headline)),t("div",{class:"rate"},y(u.label,u.cls)))}))):a.push(t("div",{class:"state"},e.note||"None of your saved cards include lounge access."));let r=(e.cards||[]).filter(c=>c.status==="not_offered").length;a.push(t("div",{class:"foot"},t("span",{},r?`${r} cards have no lounge access`:""),N(e,n))),g.replaceChildren(t("div",{class:"card"},a))}function O(e,n){S=!0,e?.error?g.replaceChildren(t("div",{class:"card"},v("Lounge access"),t("div",{class:"state"},e.error))):e?.airport_lounges?A(e,n):W(e||{},n)}function I(){let e=h.airport?`Lounges at ${h.airport}`:"Your lounge access";g.replaceChildren(t("div",{class:"card"},v(e),t("div",{class:"state"},t("div",{class:"spinner"}),"Checking your cards\u2026")))}var b=L({name:"PayWise lounge access",version:"1.0.0",onToolInput:e=>{h=e||{},S||I()},onToolResult:e=>O(e,b)});I();b.connect().catch(()=>{});window.__paywiseRender=(e,n)=>{h=n||{},O(e,b)};})();
+</script>
+</body>
+</html>

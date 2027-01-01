@@ -198,7 +198,8 @@ The scraper includes logic to detect duplicate cards (e.g., "ICICI Coral" vs "IC
 
 Tells each signed-in user which of their saved cards get them into airport lounges.
 Full design (phases 1–5, data model, refresh policy): `docs/design/lounge-access.md`.
-**Phase 1 is live:** rules + evaluator + `/lounge` page + admin tab + MCP tool.
+**Live:** Phase 1 (rules, evaluator, `/lounge` page, admin tab, MCP tool) and Phase 2
+(airports + lounge directory: "which of my cards get me into *this* lounge").
 
 **Files:**
 - `backend/app/models/lounge.py` - `LoungeProgram` (how you get in: Mastercard/Visa
@@ -211,8 +212,20 @@ Full design (phases 1–5, data model, refresh policy): `docs/design/lounge-acce
   missing (`seed_key`, never overwrites admin edits); also fixes HDFC Diners cards' network
 - `backend/app/api/lounge.py` - `GET /api/lounge/my-cards`; admin `/api/admin/lounge/*`
   (coverage, rules CRUD, supersede, verify, retire, preview)
-- MCP tool `get_lounge_access` in `backend/app/mcp/server.py`
-- Frontend: `pages/LoungeAccess.tsx` (`/lounge`, tile on Home), `pages/admin/LoungeTab.tsx`
+- `backend/app/services/lounge_directory.py` - Phase 2 starter data: 15 airports
+  (OurAirports coords), ~50 departure lounges, and which official list names each lounge
+  (Mastercard India, Visa India, HDFC Diners, Axis Set A/B, SBI Set A), with the lounge's line
+  from that list. `Airport` / `Lounge` / `LoungeAcceptance` models in `models/lounge.py`
+- At a lounge a card is **confirmed** when its rule's `program` or `lounge_set` has a
+  `LoungeAcceptance` row there, **not_confirmed** when it has lounge access but the lounge isn't
+  on its list ("ask at the desk"), **unknown** when the card isn't checked
+- MCP tools `get_lounge_access` (optional `airport`, `terminal`, `international`) and
+  `find_airport` in `backend/app/mcp/server.py`; card view `app/mcp/ui/src/lounge-access.js`
+  (`npm run build` in `app/mcp/ui`, commit `dist/`)
+- Frontend: `pages/LoungeAccess.tsx` (`/lounge`, tile + at-airport banner on Home),
+  `pages/AirportLounges.tsx` (`/lounge/airport/:iata`), `pages/admin/LoungeTab.tsx`
+- Seed corrections to already-seeded rules go in `SEED_UPDATES` (applied only while no admin
+  has reviewed the rule)
 
 **Rules of the road:**
 - Rules are shared by every holder of a card; user input never changes them.
@@ -230,6 +243,9 @@ Full design (phases 1–5, data model, refresh policy): `docs/design/lounge-acce
 
 ```
 GET  /api/lounge/my-cards?travel_date=YYYY-MM-DD
+GET  /api/lounge/airports/nearby?lat=&lng=   # not stored; at_airport within 3 km
+GET  /api/lounge/airports/search?q=
+GET  /api/lounge/airports/{iata}?side=domestic|international&terminal=&travel_date=
 GET  /api/admin/lounge/coverage            # cards ranked by holders, rule state
 GET|POST /api/admin/lounge/rules           # list / create
 PUT  /api/admin/lounge/rules/{id}          # fix a mistake

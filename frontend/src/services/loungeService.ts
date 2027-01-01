@@ -1,5 +1,7 @@
 import api from './api';
 import {
+  AirportLounges,
+  AirportSummary,
   LoungeCardResult,
   LoungeCoverageItem,
   LoungeMyCards,
@@ -16,6 +18,30 @@ export const loungeService = {
   async myCards(travelDate?: string): Promise<LoungeMyCards> {
     const res = await api.get<LoungeMyCards>('/lounge/my-cards', {
       params: travelDate ? { travel_date: travelDate } : undefined,
+    });
+    return res.data;
+  },
+
+  async nearbyAirports(lat: number, lng: number): Promise<AirportSummary[]> {
+    const res = await api.get<{ airports: AirportSummary[] }>('/lounge/airports/nearby', { params: { lat, lng } });
+    return res.data.airports;
+  },
+
+  async searchAirports(q: string): Promise<AirportSummary[]> {
+    const res = await api.get<{ airports: AirportSummary[] }>('/lounge/airports/search', { params: { q } });
+    return res.data.airports;
+  },
+
+  async airport(
+    iata: string,
+    opts: { side?: string; terminal?: string | null; travelDate?: string } = {},
+  ): Promise<AirportLounges> {
+    const res = await api.get<AirportLounges>(`/lounge/airports/${iata}`, {
+      params: {
+        side: opts.side,
+        ...(opts.terminal ? { terminal: opts.terminal } : {}),
+        ...(opts.travelDate ? { travel_date: opts.travelDate } : {}),
+      },
     });
     return res.data;
   },

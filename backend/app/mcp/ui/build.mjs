@@ -7,6 +7,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 const VIEWS = {
   "restaurant-offers": "PayWise dine-out offers",
   "card-ranking": "PayWise card ranking",
+  "lounge-access": "PayWise lounge access",
 };
 
 const css = await readFile(new URL("./src/styles.css", import.meta.url), "utf8");

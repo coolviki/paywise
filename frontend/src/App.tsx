@@ -21,6 +21,7 @@ import { MyCards } from './pages/MyCards';
 import { Settings } from './pages/Settings';
 import { ConnectClaude } from './pages/ConnectClaude';
 import { LoungeAccess } from './pages/LoungeAccess';
+import { AirportLounges } from './pages/AirportLounges';
 import { AdminDashboard } from './pages/admin/AdminDashboard';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -99,6 +100,14 @@ function AppRoutes() {
         element={
           <ProtectedRoute>
             <LoungeAccess />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/lounge/airport/:iata"
+        element={
+          <ProtectedRoute>
+            <AirportLounges />
           </ProtectedRoute>
         }
       />

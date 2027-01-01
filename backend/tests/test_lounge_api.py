@@ -1,66 +1,11 @@
 """Lounge access end to end: startup seed, user API, admin curation, MCP tool."""
 from datetime import date
-from decimal import Decimal
 
 import pytest
 
-from app.models import Bank, Card, CardLoungeRule, LoungeProgram, PaymentMethod, User
+from app.models import CardLoungeRule, LoungeProgram, PaymentMethod
 from app.services.lounge_seed import RULES, seed_lounge_data
-from tests.conftest import call_tool, jwt_headers
-
-# The 11 cards from the design doc's worked example, with catalogue names and networks
-CATALOGUE = {
-    "hdfc": ("HDFC Bank", [
-        ("Tata Neu HDFC Bank Credit Card", "visa"), ("Swiggy HDFC Bank Credit Card", "visa"),
-        ("HDFC Diners Club Privilege", "rupay"), ("HDFC Diners Club Black Metal Edition", "rupay"),
-    ]),
-    "sbi": ("State Bank of India", [("SimplyCLICK SBI Card", "visa"), ("Ola Money SBI Credit Card", "visa")]),
-    "axis": ("Axis Bank", [
-        ("Airtel Axis Bank Credit Card", "visa"), ("Flipkart Axis Bank Credit Card", "visa"),
-        ("Axis Bank Indian Oil Credit Card", "visa"),
-    ]),
-    "icici": ("ICICI Bank", [("Amazon Pay ICICI Bank Credit Card", "visa")]),
-    "amex": ("American Express", [("American Express Membership Rewards Credit Card", "amex")]),
-    "hsbc": ("HSBC", [("HSBC Premier Credit Card", "mastercard"), ("HSBC Live+ Credit Card", "visa")]),
-}
-WORKED_EXAMPLE = [
-    "Tata Neu HDFC Bank Credit Card", "Swiggy HDFC Bank Credit Card", "HDFC Diners Club Privilege",
-    "SimplyCLICK SBI Card", "Ola Money SBI Credit Card", "Airtel Axis Bank Credit Card",
-    "Flipkart Axis Bank Credit Card", "Axis Bank Indian Oil Credit Card", "Amazon Pay ICICI Bank Credit Card",
-    "American Express Membership Rewards Credit Card", "HSBC Premier Credit Card",
-]
-
-
-@pytest.fixture
-def lounge(db):
-    cards = {}
-    for code, (bank_name, entries) in CATALOGUE.items():
-        bank = Bank(name=bank_name, code=code)
-        db.add(bank)
-        db.flush()
-        for name, network in entries:
-            c = Card(bank_id=bank.id, name=name, card_type="credit", card_network=network,
-                     reward_type="points", base_reward_rate=Decimal("1"))
-            db.add(c)
-            db.flush()
-            cards[name] = c
-
-    def user(email, card_names, is_admin=False):
-        u = User(email=email, name=email.split("@")[0], auth_provider="google", is_admin=is_admin)
-        db.add(u)
-        db.flush()
-        for n in card_names:
-            db.add(PaymentMethod(user_id=u.id, card_id=cards[n].id, bank_id=cards[n].bank_id,
-                                 payment_type="credit_card", is_active=True))
-        return u
-
-    vikram = user("vikram@example.com", WORKED_EXAMPLE)
-    priya = user("priya@example.com", ["HSBC Premier Credit Card", "HSBC Live+ Credit Card"])
-    admin = user("admin@example.com", [], is_admin=True)
-    db.commit()
-    seeded = seed_lounge_data(db)
-    return {"cards": cards, "vikram": vikram, "priya": priya, "admin": admin, "seeded": seeded}
-
+from tests.conftest import CATALOGUE, call_tool, jwt_headers
 
 def _my_cards(client, user, travel_date=None):
     params = {"travel_date": travel_date} if travel_date else {}
@@ -136,8 +81,9 @@ def test_worked_example_matches_the_design_doc(client, lounge):
     assert cards["Tata Neu HDFC Bank Credit Card"]["headline"] == "Is yours Tata Neu Plus or Infinity? Their lounge rules differ."
     assert cards["Airtel Axis Bank Credit Card"]["headline"] == "Lounge access removed from 12 Apr 2026"
     assert cards["Flipkart Axis Bank Credit Card"]["headline"] == "Lounge access removed from 20 Jun 2025"
-    assert cards["Axis Bank Indian Oil Credit Card"]["headline"] == \
-        "Only the IndianOil Axis Premium card is in Axis's lounge programme."
+    assert cards["Axis Bank Indian Oil Credit Card"]["headline"] == (
+        "Only the IndianOil Axis Premium card is in Axis's lounge programme. "
+        "If your card says Premium, switch it in My Cards.")
     for name in ("Axis Bank Indian Oil Credit Card", "SimplyCLICK SBI Card", "Amazon Pay ICICI Bank Credit Card"):
         assert cards[name]["status"] == "not_offered"
         assert cards[name]["access"][0]["source_url"].startswith("https://")
@@ -334,7 +280,8 @@ def test_coverage_ranks_held_cards_and_shows_state(client, lounge):
     assert "HDFC Diners Club Black Metal Edition" not in by_name  # nobody holds it
     everything = client.get("/api/admin/lounge/coverage", params={"include_unheld": True},
                             headers=jwt_headers(lounge["admin"])).json()
-    assert len(everything) == sum(len(v[1]) for v in CATALOGUE.values())
+    # + the IndianOil Axis Premium card the seed adds to the catalogue
+    assert len(everything) == sum(len(v[1]) for v in CATALOGUE.values()) + 1
 
 
 def test_admin_preview_and_programmes(client, lounge):

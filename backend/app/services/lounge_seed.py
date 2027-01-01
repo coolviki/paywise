@@ -12,8 +12,9 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models.card import Card
-from ..models.lounge import CardLoungeRule, LoungeProgram
+from ..models.card import Bank, Card
+from ..models.lounge import Airport, CardLoungeRule, Lounge, LoungeAcceptance, LoungeProgram
+from .lounge_directory import AIRPORTS, LOUNGES, SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,24 @@ SBI_SETS_EXCERPT = ("Set A: Air India SBI Platinum, BPCL SBI OCTANE, Doctor's SB
                     "PhonePe SELECT, SBI Card PULSE, Apollo SELECT, Club Vistara SBI, Etihad Guest SBI, "
                     "Paytm SELECT, SBI Card MILES. Set B: the PRIME cards, Krisflyer, Titan, Tata SELECT cards "
                     "(w.e.f. 10 Jan'26).")
+
+INDIANOIL_NOTE = ("Only the IndianOil Axis Premium card is in Axis's lounge programme. "
+                  "If your card says Premium, switch it in My Cards.")
+
+# Cards the lounge rules need that weren't in the catalogue
+CATALOGUE_CARDS = [
+    {"bank_code": "axis", "bank_name": "Axis Bank", "name": "IndianOil Axis Bank Premium Credit Card",
+     "card_type": "credit", "annual_fee": 1000, "reward_type": "miles",
+     "terms_url": "https://www.axis.bank.in/cards/credit-card/indianoil-premium-credit-card"},
+]
+
+# Corrections to rules seeded by an earlier release. Applied only to rows no admin has
+# touched (verified_by is empty); an admin's version always wins.
+SEED_UPDATES = {
+    "hdfc-diners-privilege-domestic-2026-07": {"lounge_set": "hdfc_diners_privilege"},
+    "hdfc-diners-privilege-international-2026-07": {"lounge_set": "hdfc_diners_privilege"},
+    "axis-indianoil-none": {"notes": INDIANOIL_NOTE},
+}
 
 PROGRAMS = [
     {
@@ -111,7 +130,7 @@ RULES = [
     # --- HDFC Diners Club Privilege: vouchers unlocked by last quarter's spend -------------
     {
         "seed_key": "hdfc-diners-privilege-domestic-2026-07",
-        "card": "HDFC Diners Club Privilege", "program": "hdfc_voucher",
+        "card": "HDFC Diners Club Privilege", "program": "hdfc_voucher", "lounge_set": "hdfc_diners_privilege",
         "scope": "domestic_airport", "visits": 2, "period": "quarter",
         "spend_condition": {"amount": 60000, "window": "previous_period"},
         "unlock_model": "spend_gated", "effective_from": date(2026, 7, 1),
@@ -124,7 +143,7 @@ RULES = [
     },
     {
         "seed_key": "hdfc-diners-privilege-international-2026-07",
-        "card": "HDFC Diners Club Privilege", "program": "hdfc_voucher",
+        "card": "HDFC Diners Club Privilege", "program": "hdfc_voucher", "lounge_set": "hdfc_diners_privilege",
         "scope": "international_airport", "visits": 1, "period": "quarter",
         "spend_condition": {"amount": 60000, "window": "previous_period"},
         "unlock_model": "spend_gated", "effective_from": date(2026, 7, 1),
@@ -212,7 +231,19 @@ RULES = [
         "confidence": "official_unverified",
         "source_url": AXIS_PROGRAMME_PDF,
         "source_excerpt": "Indian Oil Axis Bank Premium Credit Card (2 complimentary lounge access per quarter)",
-        "notes": "Only the IndianOil Axis Premium card is in Axis's lounge programme.",
+        "notes": INDIANOIL_NOTE,
+    },
+    {
+        "seed_key": "axis-indianoil-premium-domestic",
+        "card": "IndianOil Axis Bank Premium Credit Card", "program": "bank_direct", "lounge_set": "axis_set_b",
+        "scope": "domestic_airport", "visits": 2, "period": "quarter",
+        "spend_condition": {"amount": 50000, "window": "previous_calendar_months", "months": 3},
+        "unlock_model": "spend_gated",
+        "confidence": "official_unverified",
+        "source_url": AXIS_PROGRAMME_PDF,
+        "source_excerpt": "Indian Oil Axis Bank Premium Credit Card (2 complimentary lounge access per quarter)",
+        "notes": "The ₹50,000 spend in the previous 3 calendar months is Axis's general rule as reported "
+                 "in the press; it isn't on the card's own page.",
     },
     {
         "seed_key": "sbi-simplyclick-none",
@@ -255,8 +286,75 @@ def fix_diners_networks(db: Session) -> int:
     return len(cards)
 
 
+def seed_catalogue_cards(db: Session) -> int:
+    added = 0
+    for data in CATALOGUE_CARDS:
+        if _find_card(db, data["name"]):
+            continue
+        bank = (db.query(Bank).filter(func.lower(Bank.code) == data["bank_code"]).first()
+                or db.query(Bank).filter(func.lower(Bank.name) == data["bank_name"].lower()).first())
+        if bank is None:
+            continue
+        fields = {k: v for k, v in data.items() if k not in ("bank_code", "bank_name")}
+        db.add(Card(bank_id=bank.id, **fields))
+        added += 1
+    db.flush()
+    return added
+
+
+def apply_seed_updates(db: Session) -> int:
+    changed = 0
+    rows = db.query(CardLoungeRule).filter(CardLoungeRule.seed_key.in_(list(SEED_UPDATES))).all()
+    for row in rows:
+        if row.verified_by is not None:
+            continue  # an admin has reviewed this rule; leave it alone
+        for field, value in SEED_UPDATES[row.seed_key].items():
+            if getattr(row, field) != value:
+                setattr(row, field, value)
+                changed += 1
+    return changed
+
+
+def seed_directory(db: Session, programs: dict) -> dict:
+    """Airports, lounges and which lists name each lounge. Inserts only what's missing."""
+    airports = {a.iata: a for a in db.query(Airport).all()}
+    added_airports = 0
+    for iata, name, city, lat, lng, aliases in AIRPORTS:
+        if iata not in airports:
+            airports[iata] = Airport(iata=iata, name=name, city=city, lat=lat, lng=lng, aliases=aliases)
+            db.add(airports[iata])
+            added_airports += 1
+    db.flush()
+
+    lounges = {l.key: l for l in db.query(Lounge).all()}
+    existing = {k for (k,) in db.query(LoungeAcceptance.seed_key).filter(LoungeAcceptance.seed_key.isnot(None))}
+    added_lounges = added_acceptance = 0
+    for key, iata, terminal, side, name, operator, listed_in in LOUNGES:
+        if key not in lounges:
+            lounges[key] = Lounge(key=key, airport_id=airports[iata].id, terminal=terminal, side=side,
+                                  name=name, operator=operator)
+            db.add(lounges[key])
+            added_lounges += 1
+            db.flush()
+        for source_key, excerpt in listed_in.items():
+            seed_key = f"{key}:{source_key}"
+            if seed_key in existing:
+                continue
+            source = SOURCES[source_key]
+            program = programs.get(source.get("program")) if source.get("program") else None
+            db.add(LoungeAcceptance(
+                lounge_id=lounges[key].id, program_id=program.id if program else None,
+                lounge_set=source.get("lounge_set"), effective_from=source.get("effective_from"),
+                confidence=source["confidence"], source_url=source["url"], source_excerpt=excerpt,
+                notes=source["notes"], seed_key=seed_key,
+            ))
+            added_acceptance += 1
+    return {"airports": added_airports, "lounges": added_lounges, "acceptance": added_acceptance}
+
+
 def seed_lounge_data(db: Session) -> dict:
     """Insert missing programmes and seeded rules. Safe to run on every start."""
+    added_cards = seed_catalogue_cards(db)
     programs = {p.code: p for p in db.query(LoungeProgram).all()}
     added_programs = 0
     for data in PROGRAMS:
@@ -286,10 +384,13 @@ def seed_lounge_data(db: Session) -> dict:
         ))
         added_rules += 1
 
+    db.flush()
+    updated = apply_seed_updates(db)
     fixed = fix_diners_networks(db)
+    directory = seed_directory(db, programs)
     db.commit()
-    return {"programs": added_programs, "rules": added_rules, "networks_fixed": fixed,
-            "missing_cards": sorted(missing_cards)}
+    return {"cards": added_cards, "programs": added_programs, "rules": added_rules, "rules_updated": updated,
+            "networks_fixed": fixed, "missing_cards": sorted(missing_cards), **directory}
 
 
 def run_lounge_seed(session_factory) -> None:
@@ -297,7 +398,7 @@ def run_lounge_seed(session_factory) -> None:
     db = session_factory()
     try:
         result = seed_lounge_data(db)
-        if result["programs"] or result["rules"] or result["networks_fixed"]:
+        if any(v for k, v in result.items() if k != "missing_cards"):
             logger.info(f"[LOUNGE] Seeded {result}")
     except IntegrityError:
         # Another worker seeded at the same time; its rows are as good as ours

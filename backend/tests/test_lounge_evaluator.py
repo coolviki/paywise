@@ -33,7 +33,7 @@ def rule(**kw):
                 unlock_model="none", guest_visits=None, guest_note=None, effective_from=None,
                 effective_to=None, status="active", confidence="official_verified", needs_check=False,
                 source_url="https://bank.example/card", verified_at=datetime(2026, 12, 12),
-                review_due=date(2027, 4, 1), notes=None, program=MASTERCARD)
+                review_due=date(2027, 4, 1), notes=None, program=MASTERCARD, lounge_set=None)
     base.update(kw)
     return NS(**base)
 
