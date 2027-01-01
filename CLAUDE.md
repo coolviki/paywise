@@ -138,7 +138,12 @@ This means:
 
 **How it works:**
 1. Maps city names to District's city codes (e.g., "Delhi" → "ncr")
-2. Constructs URL: `district.in/dining/{city}/{restaurant-slug}`
+2. Finds the restaurant slug in a sitemap index (`district_index.py`): District's
+   restaurant sitemaps (`cdn.district.in/sitemap/sitemap-dining.xml`, ~450k URLs) are
+   loaded into memory on first use and refreshed daily. Slugs can't be guessed from the
+   name ("Social CP" → `connaught-place-social-connaught-place-new-delhi`), so the query
+   is matched by token, with aliases like cp → connaught place. The old listing-page
+   search and slug guessing still run as a fallback when the index finds no match.
 3. Fetches HTML directly from district.in
 4. Parses offers using BeautifulSoup:
    - Flat discounts (e.g., "25% OFF", "₹400 OFF")
