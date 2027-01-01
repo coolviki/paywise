@@ -16,6 +16,7 @@ class ScrapedBenefit:
     benefit_type: str  # cashback, points, miles, etc.
     description: Optional[str] = None
     source_url: Optional[str] = None
+    card_id: Optional[object] = None  # set when the exact catalogue card is known
 
 
 @dataclass

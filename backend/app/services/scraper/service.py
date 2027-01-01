@@ -9,23 +9,14 @@ from uuid import UUID
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
+from ...core.config import settings
 from ...models import Card, Bank, Brand, BrandKeyword, CardEcosystemBenefit, PendingEcosystemChange, PendingBrandChange, PendingCardChange, Campaign, PendingCampaign
+from ...models.scraper_log import ScraperPageResult, ScraperPageSnapshot, ScraperRun
 from .base import ScrapedBenefit, ScrapedCampaign
-from .hdfc import HDFCScraper
-from .icici import ICICIScraper
-from .sbi import SBIScraper
-from .axis import AxisScraper
-from .kotak import KotakScraper
-from .idfc import IDFCScraper
-from .amex import AmexScraper
-from .rbl import RBLScraper
-from .indusind import IndusIndScraper
-from .yes import YesScraper
-from .au import AUScraper
-from .federal import FederalScraper
-from .bob import BOBScraper
-from .sc import SCScraper
-from .hsbc import HSBCScraper
+from .discovery import discover, match_card
+from .extractor import ExtractionError, GeminiExtractor, content_hash, page_text, validate
+from .fetcher import PoliteFetcher
+from .sources import BANK_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -69,43 +60,25 @@ scraper_status = ScraperStatus()
 class ScraperService:
     """Service to coordinate scraping and manage pending changes."""
 
-    SCRAPERS = {
-        "hdfc": HDFCScraper,
-        "icici": ICICIScraper,
-        "sbi": SBIScraper,
-        "axis": AxisScraper,
-        "kotak": KotakScraper,
-        "idfc": IDFCScraper,
-        "amex": AmexScraper,
-        "rbl": RBLScraper,
-        "indusind": IndusIndScraper,
-        "yes": YesScraper,
-        "au": AUScraper,
-        "federal": FederalScraper,
-        "bob": BOBScraper,
-        "sc": SCScraper,
-        "hsbc": HSBCScraper,
-    }
-
     def __init__(self, db: Session):
         self.db = db
         self.logger = logging.getLogger(__name__)
 
-    def run_sync(self, bank: Optional[str] = None) -> Dict:
+    def run_sync(self, bank: Optional[str] = None, fetcher: Optional[PoliteFetcher] = None,
+                 extractor: Optional[GeminiExtractor] = None) -> Dict:
         """
-        Run scrapers synchronously and create pending changes.
+        Find each bank's card pages, read the changed ones and queue the benefits found
+        as pending changes for admin approval. Every page's outcome is recorded.
 
         Args:
-            bank: Optional bank name to scrape (hdfc, icici, sbi). If None, scrapes all.
-
-        Returns:
-            Dict with scraping results
+            bank: Optional bank code (hdfc, icici, ...). If None, runs all banks.
         """
-        global scraper_status
-
         if scraper_status.is_running:
             return {"error": "Scraper is already running"}
+        if bank and bank.lower() not in BANK_SOURCES:
+            return {"error": f"Unknown bank: {bank}"}
 
+        run = ScraperRun(bank=bank.lower() if bank else None, status="running")
         try:
             scraper_status.is_running = True
             scraper_status.errors = []
@@ -115,70 +88,143 @@ class ScraperService:
             scraper_status.pending_campaigns_created = 0
             scraper_status.brands_created = 0
             scraper_status.cards_created = 0
+            self.db.add(run)
+            self.db.commit()
 
-            scrapers_to_run = []
-            if bank:
-                if bank.lower() not in self.SCRAPERS:
-                    return {"error": f"Unknown bank: {bank}"}
-                scrapers_to_run = [(bank.lower(), self.SCRAPERS[bank.lower()])]
-            else:
-                scrapers_to_run = list(self.SCRAPERS.items())
+            codes = [bank.lower()] if bank else list(BANK_SOURCES)
+            benefits, summary = asyncio.run(self._collect(run, codes, fetcher, extractor))
+            scraper_status.benefits_found = len(benefits)
+            scraper_status.pending_created = self._create_pending_changes(benefits)
 
-            all_benefits = []
-            all_campaigns = []
+            run.summary = summary
+            run.status = "completed"
+            run.finished_at = datetime.utcnow()
+            self.db.commit()
 
-            for bank_name, scraper_class in scrapers_to_run:
-                scraper_status.current_bank = bank_name
-                self.logger.info(f"Running {bank_name} scraper...")
-
-                try:
-                    scraper = scraper_class()
-                    # Run the async scraper in a sync context
-                    benefits = asyncio.run(scraper.scrape())
-                    all_benefits.extend(benefits)
-                    scraper_status.benefits_found += len(benefits)
-
-                    # Also scrape campaigns
-                    campaigns = asyncio.run(scraper.scrape_campaigns())
-                    all_campaigns.extend(campaigns)
-                    scraper_status.campaigns_found += len(campaigns)
-                except Exception as e:
-                    error_msg = f"Error scraping {bank_name}: {str(e)}"
-                    self.logger.error(error_msg)
-                    scraper_status.errors.append(error_msg)
-
-            # Process benefits and create pending changes
-            pending_count = self._create_pending_changes(all_benefits)
-            scraper_status.pending_created = pending_count
-
-            # Process campaigns and create pending campaign changes
-            pending_campaigns_count = self._create_pending_campaigns(all_campaigns)
-            scraper_status.pending_campaigns_created = pending_campaigns_count
-
-            scraper_status.last_run = datetime.utcnow()
+            scraper_status.last_run = run.finished_at
             scraper_status.last_result = "success" if not scraper_status.errors else "partial"
-            scraper_status.current_bank = None
-
             return {
                 "status": "completed",
+                "run_id": str(run.id),
                 "benefits_found": scraper_status.benefits_found,
-                "campaigns_found": scraper_status.campaigns_found,
                 "pending_created": scraper_status.pending_created,
-                "pending_campaigns_created": scraper_status.pending_campaigns_created,
                 "brands_created": scraper_status.brands_created,
-                "cards_created": scraper_status.cards_created,
-                "errors": scraper_status.errors
+                "banks": summary,
+                "errors": scraper_status.errors,
             }
 
         except Exception as e:
+            self.db.rollback()
+            run.status = "failed"
+            run.finished_at = datetime.utcnow()
+            self.db.commit()
             scraper_status.last_result = "failed"
             scraper_status.errors.append(str(e))
-            self.logger.error(f"Scraper failed: {e}")
+            self.logger.exception("Scraper failed")
             return {"error": str(e)}
 
         finally:
             scraper_status.is_running = False
             scraper_status.current_bank = None
+
+    async def _collect(self, run: ScraperRun, codes: List[str], fetcher: Optional[PoliteFetcher],
+                       extractor: Optional[GeminiExtractor]):
+        own_fetcher = fetcher is None
+        fetcher = fetcher or PoliteFetcher()
+        own_extractor = extractor is None and bool(settings.gemini_api_key)
+        if own_extractor:
+            extractor = GeminiExtractor(settings.gemini_api_key, settings.scraper_llm_model)
+        benefits: List[ScrapedBenefit] = []
+        summary: Dict[str, dict] = {}
+        try:
+            for code in codes:
+                scraper_status.current_bank = code
+                bank_benefits, summary[code] = await self._collect_bank(run, code, fetcher, extractor)
+                benefits.extend(bank_benefits)
+        finally:
+            if own_fetcher:
+                await fetcher.close()
+            if own_extractor:
+                await extractor.close()
+        return benefits, summary
+
+    async def _collect_bank(self, run, code, fetcher, extractor):
+        source = BANK_SOURCES[code]
+        info = {"bank": source.name, "pages": 0, "ok": 0, "not_found": 0, "blocked": 0, "failed": 0,
+                "unchanged": 0, "proposed": 0, "rejected": 0, "cards_without_page": [], "check_by_hand": None}
+        if source.manual_reason:
+            info["check_by_hand"] = source.manual_reason
+            return [], info
+
+        found = await discover(fetcher, source)
+        if not found.reachable:
+            outcomes = sorted(set(found.sitemap_outcomes.values())) or ["no sitemap"]
+            info["check_by_hand"] = f"Couldn't read the bank's sitemap ({', '.join(outcomes)})."
+            return [], info
+        info["product_pages"] = len(found.product_urls)
+
+        cards = (self.db.query(Card).join(Bank).filter(Bank.code.ilike(code), Card.is_active == True)  # noqa: E712
+                 .order_by(Card.name).all())
+        benefits = []
+        for card in cards:
+            url = match_card(card.name, found.product_urls)
+            if url is None:
+                info["cards_without_page"].append(card.name)
+                continue
+            benefits += await self._collect_page(run, code, card, url, fetcher, extractor, info)
+            self.db.commit()
+        if info["pages"] and info["blocked"] == info["pages"]:
+            info["check_by_hand"] = "Every card page refused our requests."
+        return benefits, info
+
+    async def _collect_page(self, run, code, card, url, fetcher, extractor, info) -> List[ScrapedBenefit]:
+        fetched = await fetcher.fetch(url)
+        result = ScraperPageResult(run_id=run.id, bank=code, card_id=card.id, card_name=card.name, url=url,
+                                   outcome=fetched.outcome, http_status=fetched.http_status, bytes=fetched.bytes,
+                                   error=fetched.error)
+        self.db.add(result)
+        info["pages"] += 1
+        key = fetched.outcome if fetched.outcome in ("ok", "not_found", "blocked") else "failed"
+        info[key] += 1
+        if fetched.outcome != "ok":
+            return []
+
+        text = page_text(fetched.text)
+        digest = content_hash(text)
+        snapshot = self.db.query(ScraperPageSnapshot).filter(ScraperPageSnapshot.url == url).first()
+        result.changed = snapshot is None or snapshot.content_hash != digest
+        if snapshot is None:
+            snapshot = ScraperPageSnapshot(url=url, content_hash=digest, text=text)
+            self.db.add(snapshot)
+        elif result.changed:
+            snapshot.content_hash, snapshot.text, snapshot.extracted_at = digest, text, None
+        snapshot.fetched_at = datetime.utcnow()
+
+        if not result.changed and snapshot.extracted_at:
+            info["unchanged"] += 1
+            return []
+        if extractor is None:
+            result.error = "AI extraction is off: no GEMINI_API_KEY"
+            return []
+        try:
+            raw = await extractor.propose(card.name, BANK_SOURCES[code].name, text)
+        except ExtractionError as e:
+            result.error = str(e)
+            if str(e) not in scraper_status.errors:
+                scraper_status.errors.append(str(e))
+            return []
+
+        proposals, dropped = validate(raw, text)
+        snapshot.extracted_at = datetime.utcnow()
+        result.proposed, result.rejected = len(proposals), len(dropped)
+        if dropped:
+            result.error = "; ".join(dropped)[:1000]
+        info["proposed"] += len(proposals)
+        info["rejected"] += len(dropped)
+        return [ScrapedBenefit(card_name=card.name, brand_name=p.brand, benefit_rate=p.benefit_rate,
+                               benefit_type=p.benefit_type, description=f'"{p.quote}"', source_url=url,
+                               card_id=card.id)
+                for p in proposals]
 
     def _create_pending_changes(self, benefits: List[ScrapedBenefit]) -> int:
         """Create pending ecosystem changes from scraped benefits."""
@@ -189,8 +235,8 @@ class ScraperService:
 
         for benefit in benefits:
             try:
-                # Find matching card
-                card = self._find_card(benefit.card_name)
+                # Find matching card (exact when the pipeline matched the page to a card)
+                card = self.db.get(Card, benefit.card_id) if benefit.card_id else self._find_card(benefit.card_name)
                 if not card:
                     # Create pending card if not already pending
                     card_key = f"{scraper_status.current_bank}:{benefit.card_name}"
@@ -696,9 +742,26 @@ class ScraperService:
         return True
 
     @staticmethod
-    def get_status() -> Dict:
-        """Get current scraper status."""
+    def get_status(db: Optional[Session] = None) -> Dict:
+        """Get current scraper status, plus what the latest run found per bank and page."""
+        latest = None
+        if db is not None:
+            run = db.query(ScraperRun).order_by(ScraperRun.started_at.desc()).first()
+            if run is not None:
+                latest = {
+                    "id": str(run.id), "status": run.status, "bank": run.bank,
+                    "started_at": run.started_at.isoformat(),
+                    "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+                    "banks": run.summary or {},
+                    "pages": [
+                        {"bank": p.bank, "card_name": p.card_name, "url": p.url, "outcome": p.outcome,
+                         "http_status": p.http_status, "changed": p.changed, "proposed": p.proposed,
+                         "rejected": p.rejected, "error": p.error}
+                        for p in sorted(run.pages, key=lambda p: (p.bank, p.card_name or ""))
+                    ],
+                }
         return {
+            "latest_run": latest,
             "is_running": scraper_status.is_running,
             "current_bank": scraper_status.current_bank,
             "last_run": scraper_status.last_run.isoformat() if scraper_status.last_run else None,
