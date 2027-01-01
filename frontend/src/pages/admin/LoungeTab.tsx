@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { loungeService, LoungeRuleInput } from '../../services/loungeService';
 import { LoungeCardResult, LoungeCoverageItem, LoungeProgram, LoungeRule } from '../../types';
+import { LoungeVisits } from './LoungeVisits';
 
 const STATE_STYLES: Record<LoungeCoverageItem['state'], string> = {
   not_checked: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
@@ -125,6 +126,7 @@ export function LoungeTab() {
   const [supersedeOf, setSupersedeOf] = useState<LoungeRule | null>(null);
   const [editing, setEditing] = useState<LoungeRule | null>(null);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [view, setView] = useState<'rules' | 'visits'>('rules');
 
   const loadCoverage = useCallback(async () => {
     setCoverage(await loungeService.coverage(includeUnheld));
@@ -182,10 +184,35 @@ export function LoungeTab() {
     }
   };
 
+  // From a visit's rule hint: jump to that card's rules
+  const openCard = async (cardId: string) => {
+    setView('rules');
+    const item = coverage.find((c) => c.card_id === cardId)
+      ?? (await loungeService.coverage(true)).find((c) => c.card_id === cardId);
+    if (item) await select(item);
+  };
+
   const set = (key: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm((f) => f && { ...f, [key]: e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value });
 
+  const viewButton = (v: typeof view, label: string) => (
+    <button
+      type="button"
+      onClick={() => setView(v)}
+      aria-pressed={view === v}
+      className={`h-9 px-4 rounded-lg text-sm font-medium ${view === v ? 'bg-primary-500 text-white' : 'bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200'}`}
+    >
+      {label}
+    </button>
+  );
+
   return (
+    <div className="space-y-4">
+      <div className="flex gap-2">
+        {viewButton('rules', 'Card rules')}
+        {viewButton('visits', 'Airport visits')}
+      </div>
+      {view === 'visits' ? <LoungeVisits onOpenCard={openCard} /> : (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       {/* Coverage */}
       <section className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
@@ -419,6 +446,8 @@ export function LoungeTab() {
           </>
         )}
       </section>
+    </div>
+      )}
     </div>
   );
 }

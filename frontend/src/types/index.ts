@@ -512,7 +512,48 @@ export interface CardAtLounge {
   program_name: string | null;
   spend_text: string | null;
   accepted_via: { source_url: string; excerpt: string; notes: string | null; confidence: string } | null;
+  last_visit: LoungeVisitSummary | null;
   warnings: string[];
+}
+
+export type LoungeVisitOutcome = 'let_in_free' | 'refused' | 'charged';
+
+export interface LoungeVisitSummary {
+  outcome: LoungeVisitOutcome;
+  visited_on: string;
+  notes: string | null;
+  text: string;
+}
+
+export interface DirectoryLounge {
+  id: string;
+  key: string;
+  terminal: string;
+  side: 'domestic' | 'international';
+  name: string;
+  operator: string | null;
+  status: string;
+}
+
+export interface DirectoryAirport {
+  iata: string;
+  name: string;
+  city: string;
+  lounges: DirectoryLounge[];
+}
+
+export interface LoungeVisit {
+  id: string;
+  outcome: LoungeVisitOutcome;
+  outcome_label: string;
+  visited_on: string;
+  notes: string | null;
+  created_at: string | null;
+  card_id: string;
+  card_name: string | null;
+  lounge: DirectoryLounge;
+  airport: { iata: string; city: string };
+  rule_hint?: string | null;
 }
 
 export interface AirportLounge {

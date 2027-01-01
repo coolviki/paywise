@@ -240,6 +240,12 @@ Full design (phases 1–5, data model, refresh policy): `docs/design/lounge-acce
   `pages/AirportLounges.tsx` (`/lounge/airport/:iata`), `pages/admin/LoungeTab.tsx`
 - Seed corrections to already-seeded rules go in `SEED_UPDATES` (applied only while no admin
   has reviewed the rule)
+- **Airport visits** (`LoungeVisit`, Admin → Lounges → Airport visits,
+  `pages/admin/LoungeVisits.tsx`): an admin records a card used at a lounge as let in free /
+  refused / charged. The latest visit per card and lounge beats the official lists for every
+  holder (free → `confirmed`, refused/charged → `not_confirmed`), shown as `last_visit`. A card
+  whose rule says no access stays hidden (the form says to fix the rule). Admins can add a
+  lounge missing from the directory; the startup seed never touches visits or added lounges
 
 **Rules of the road:**
 - Rules are shared by every holder of a card; user input never changes them.
@@ -266,6 +272,10 @@ PUT  /api/admin/lounge/rules/{id}          # fix a mistake
 POST /api/admin/lounge/rules/{id}/supersede  # bank changed it: new version
 POST /api/admin/lounge/rules/{id}/verify
 DELETE /api/admin/lounge/rules/{id}        # retire
+GET  /api/admin/lounge/airports           # airports with their lounges (visit form)
+POST /api/admin/lounge/lounges             # add a lounge missing from the directory
+GET|POST /api/admin/lounge/visits          # list / record an airport visit
+DELETE /api/admin/lounge/visits/{id}
 ```
 
 ### Restaurant Offers

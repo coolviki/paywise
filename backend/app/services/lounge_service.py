@@ -13,7 +13,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session, joinedload
 
-from ..models.lounge import Airport, CardLoungeRule, Lounge, LoungeAcceptance
+from ..models.lounge import Airport, CardLoungeRule, Lounge, LoungeAcceptance, LoungeVisit
 from .recommendation_service import load_user_payment_methods
 
 ELIGIBLE = "eligible"
@@ -352,11 +352,40 @@ def _accepting(lounge: Lounge, item: dict, on: date) -> Optional[LoungeAcceptanc
     return None
 
 
-def _card_at_lounge(card: dict, lounge: Lounge, on: date) -> Optional[dict]:
-    """How one of the user's cards fares at one lounge, or None if it has no access there."""
-    base = {"card_id": card["card_id"], "card_name": card["card_name"], "bank": card["bank"]}
+VISIT_LABELS = {"let_in_free": "Let in free", "refused": "Refused", "charged": "Charged"}
+
+
+def _visit_dict(visit: Optional[LoungeVisit]) -> Optional[dict]:
+    if visit is None:
+        return None
+    return {"outcome": visit.outcome, "visited_on": visit.visited_on.isoformat(), "notes": visit.notes,
+            "text": f"{VISIT_LABELS[visit.outcome]} on {_fmt(visit.visited_on)} (a PayWise visit)"}
+
+
+def latest_visits(db: Session, lounge_ids: Iterable, card_ids: Iterable) -> Dict[tuple, LoungeVisit]:
+    """The most recent visit per (lounge, card)."""
+    lounge_ids, card_ids = list(lounge_ids), list(card_ids)
+    if not lounge_ids or not card_ids:
+        return {}
+    visits = (db.query(LoungeVisit)
+              .filter(LoungeVisit.lounge_id.in_(lounge_ids), LoungeVisit.card_id.in_(card_ids))
+              .order_by(LoungeVisit.visited_on, LoungeVisit.created_at)
+              .all())
+    return {(v.lounge_id, v.card_id): v for v in visits}  # later rows win
+
+
+def _card_at_lounge(card: dict, lounge: Lounge, on: date, visit: Optional[LoungeVisit] = None) -> Optional[dict]:
+    """How one of the user's cards fares at one lounge, or None if it has no access there.
+
+    The latest PayWise visit with this card beats the official lists: let in free ->
+    confirmed, refused or charged -> not confirmed. A card whose rule says it has no
+    access stays hidden; an admin fixes the rule."""
+    base = {"card_id": card["card_id"], "card_name": card["card_name"], "bank": card["bank"],
+            "last_visit": _visit_dict(visit)}
+    free_visit = visit is not None and visit.outcome == "let_in_free"
     if not card["checked"]:
-        return {**base, "status": UNKNOWN, "match": "unknown", "headline": card["headline"],
+        return {**base, "status": UNKNOWN, "match": "confirmed" if free_visit else "unknown",
+                "headline": base["last_visit"]["text"] if free_visit else card["headline"],
                 "visits_label": None, "how_to_use": [], "program_name": None, "spend_text": None,
                 "accepted_via": None, "warnings": []}
     item = next((a for a in card["access"] if a["scope"] == SIDE_SCOPES[lounge.side]), None)
@@ -367,14 +396,17 @@ def _card_at_lounge(card: dict, lounge: Lounge, on: date) -> Optional[dict]:
              "spend_text": (item.get("spend") or {}).get("text"), "warnings": card["warnings"],
              "accepted_via": None}
     if item["status"] == UNKNOWN:
+        if free_visit:
+            return {**entry, "match": "confirmed", "headline": base["last_visit"]["text"]}
         return {**entry, "match": "unknown", "headline": item["notes"] or card["headline"]}
     acc = _accepting(lounge, item, on)
     if acc:
-        entry["match"] = "confirmed"
         entry["accepted_via"] = {"source_url": acc.source_url, "excerpt": acc.source_excerpt,
                                  "notes": acc.notes, "confidence": acc.confidence}
+    if visit is not None:
+        entry["match"] = "confirmed" if free_visit else "not_confirmed"
     else:
-        entry["match"] = "not_confirmed"
+        entry["match"] = "confirmed" if acc else "not_confirmed"
     if item["status"] == ELIGIBLE:
         entry["headline"] = f"Free · {item['visits_label'].lower() if item['visits_label'] != 'Unlimited' else 'unlimited'}"
     else:
@@ -415,9 +447,11 @@ def airport_lounges_for_user(db: Session, user_id: UUID, iata: str, side: Option
     shown = [l for l in lounges if l.side == side and (terminal is None or l.terminal == terminal)]
 
     status = lounge_status_for_user(db, user_id, today=today, travel_date=travel)
+    visits = latest_visits(db, [l.id for l in shown], [UUID(c["card_id"]) for c in status["cards"]])
     results = []
     for lounge in shown:
-        entries = [e for e in (_card_at_lounge(c, lounge, travel) for c in status["cards"]) if e]
+        entries = [e for e in (_card_at_lounge(c, lounge, travel, visits.get((lounge.id, UUID(c["card_id"]))))
+                               for c in status["cards"]) if e]
         entries.sort(key=_entry_sort_key)
         results.append({
             "id": str(lounge.id), "key": lounge.key, "name": lounge.name, "terminal": lounge.terminal,
