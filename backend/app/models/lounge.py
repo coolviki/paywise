@@ -8,7 +8,7 @@ the old version gets an `effective_to` date and a new version starts on
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, Column, Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
@@ -93,3 +93,74 @@ class CardLoungeRule(Base):
 
     def __repr__(self):
         return f"<CardLoungeRule {self.card_id} {self.scope} visits={self.visits}>"
+
+
+LOUNGE_SIDES = ("domestic", "international")
+
+
+class Airport(Base):
+    __tablename__ = "airports"
+
+    id = Column(UUID, primary_key=True, default=uuid.uuid4)
+    iata = Column(String(3), unique=True, nullable=False)
+    name = Column(String(200), nullable=False)
+    city = Column(String(100), nullable=False)
+    country = Column(String(2), nullable=False, default="IN")
+    lat = Column(Float, nullable=False)
+    lng = Column(Float, nullable=False)
+    aliases = Column(JSON_TYPE, nullable=True)  # ["delhi", "new delhi", "igi"] for search
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    lounges = relationship("Lounge", back_populates="airport")
+
+    def __repr__(self):
+        return f"<Airport {self.iata}>"
+
+
+class Lounge(Base):
+    """A lounge at an airport terminal. Which cards it takes lives in LoungeAcceptance."""
+    __tablename__ = "lounges"
+
+    id = Column(UUID, primary_key=True, default=uuid.uuid4)
+    key = Column(String(80), unique=True, nullable=False)  # e.g. "DEL-T3-D-encalm"
+    airport_id = Column(UUID, ForeignKey("airports.id", ondelete="CASCADE"), nullable=False, index=True)
+    terminal = Column(String(20), nullable=False)  # "T1", "T1B", "Main"
+    side = Column(String(20), nullable=False)      # domestic | international (departures)
+    name = Column(String(120), nullable=False)
+    operator = Column(String(80), nullable=True)
+    status = Column(String(20), nullable=False, default="active")  # active | closed
+    effective_from = Column(Date, nullable=True)
+    effective_to = Column(Date, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    airport = relationship("Airport", back_populates="lounges")
+    acceptances = relationship("LoungeAcceptance", back_populates="lounge", cascade="all, delete-orphan")
+
+    def __repr__(self):
+        return f"<Lounge {self.key}>"
+
+
+class LoungeAcceptance(Base):
+    """A lounge appears on a programme's list (e.g. Mastercard India) or on a bank's own
+    lounge list (e.g. Axis 'Set B'). A card is confirmed at a lounge when its rule's
+    programme or lounge set has an acceptance row here."""
+    __tablename__ = "lounge_acceptance"
+
+    id = Column(UUID, primary_key=True, default=uuid.uuid4)
+    lounge_id = Column(UUID, ForeignKey("lounges.id", ondelete="CASCADE"), nullable=False, index=True)
+    program_id = Column(UUID, ForeignKey("lounge_programs.id", ondelete="CASCADE"), nullable=True)
+    lounge_set = Column(String(50), nullable=True)
+    effective_from = Column(Date, nullable=True)
+    effective_to = Column(Date, nullable=True)
+    confidence = Column(String(30), nullable=False)
+    source_url = Column(String(500), nullable=False)
+    source_excerpt = Column(Text, nullable=False)  # the lounge's line in that list
+    notes = Column(Text, nullable=True)
+    seed_key = Column(String(120), unique=True, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    lounge = relationship("Lounge", back_populates="acceptances")
+    program = relationship("LoungeProgram")

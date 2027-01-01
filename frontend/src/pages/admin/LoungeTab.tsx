@@ -362,9 +362,10 @@ export function LoungeTab() {
                       <option value="previous_period">Previous period</option>
                       <option value="current_period">Current period</option>
                       <option value="rolling_months">Rolling months</option>
+                      <option value="previous_calendar_months">Previous calendar months</option>
                     </select>
                   </label>
-                  <label className="text-xs text-gray-600 dark:text-gray-400">Rolling months
+                  <label className="text-xs text-gray-600 dark:text-gray-400">Months (rolling / calendar)
                     <input className={inputClass} type="number" min={1} max={12} value={form.spend_months} onChange={set('spend_months')} />
                   </label>
                   <label className="text-xs text-gray-600 dark:text-gray-400">Window starts on day (e.g. 26 for ICICI)

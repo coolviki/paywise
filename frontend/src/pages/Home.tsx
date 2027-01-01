@@ -1,13 +1,13 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Menu, User, Shield, Globe, Sofa, ChevronRight } from 'lucide-react';
+import { Menu, User, Shield, Globe, Sofa, ChevronRight, Plane } from 'lucide-react';
 import { SearchBar } from '../components/search/SearchBar';
 import { PlacesList } from '../components/search/PlacesList';
 import { Loading } from '../components/common/Loading';
 import { useAuth } from '../hooks/useAuth';
 import { useLocation } from '../hooks/useLocation';
 import { useSearch } from '../hooks/useRecommendation';
-import { Merchant, User as UserType } from '../types';
+import { AirportSummary, Merchant, User as UserType } from '../types';
 import { loungeService } from '../services/loungeService';
 
 // Popular online shopping portals in India (primary display)
@@ -47,6 +47,16 @@ export function Home() {
   const [searchQuery, setSearchQuery] = useState('');
   const [showMenu, setShowMenu] = useState(false);
   const [freeLounges, setFreeLounges] = useState<number | null>(null);
+  const [atAirport, setAtAirport] = useState<AirportSummary | null>(null);
+
+  // Within 3 km of an airport we have lounge data for: offer its lounges
+  useEffect(() => {
+    if (!location) return;
+    loungeService
+      .nearbyAirports(location.latitude, location.longitude)
+      .then((airports) => setAtAirport(airports.find((a) => a.at_airport) ?? null))
+      .catch(() => setAtAirport(null));
+  }, [location]);
 
   useEffect(() => {
     loungeService
@@ -196,6 +206,22 @@ export function Home() {
           </>
         ) : (
           <>
+            {atAirport && (
+              <button
+                onClick={() => navigate(`/lounge/airport/${atAirport.iata}`)}
+                className="w-full flex items-center gap-3 p-4 bg-primary-900 text-white rounded-xl text-left"
+              >
+                <div className="w-10 h-10 bg-white/15 rounded-xl flex items-center justify-center flex-shrink-0">
+                  <Plane className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div className="flex-1">
+                  <div className="font-semibold">You're at {atAirport.city} airport</div>
+                  <div className="text-xs text-primary-100">See which of your cards get you into a lounge here</div>
+                </div>
+                <ChevronRight className="w-5 h-5" aria-hidden="true" />
+              </button>
+            )}
+
             {/* Lounge access */}
             <button
               onClick={() => navigate('/lounge')}

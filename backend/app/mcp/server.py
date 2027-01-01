@@ -32,7 +32,7 @@ from ..api.restaurant_offers import _get_provider, _get_user_enabled_platforms
 from ..services.llm_search.base import Platform
 from ..services.llm_search.platform_search import STATUS_OK, search_platforms_with_status
 from ..services.location_service import LocationService
-from ..services.lounge_service import lounge_status_for_user
+from ..services.lounge_service import airport_lounges_for_user, lounge_status_for_user, search_airports
 from ..services.mcp_key_service import McpKeyService
 from ..services.recommendation_service import (
     _get_category_type,
@@ -91,7 +91,11 @@ How to answer "which card should I use?":
    Mention validity dates for campaigns/offers. Never invent offers that no tool returned.
 
 For AIRPORT LOUNGE questions ("which card gets me into a lounge?"), call get_lounge_access
-(pass travel_date if they are flying on another day). Lead with the best `eligible` card and
+(pass travel_date if they are flying on another day). If they name an airport, pass `airport`
+(and `terminal` / `international` if known) to get the lounges there with their cards ranked;
+use find_airport first if the airport is ambiguous (e.g. "Goa" has two). At a lounge, only
+`match: confirmed` cards are on that lounge's official list; call `not_confirmed` ones "not
+confirmed for this lounge - ask at the desk". Lead with the best `eligible` card and
 how to get in (`how_to_use`). Always state conditions: spend needed (`spend.text`), vouchers
 that must be claimed BEFORE travelling, guest charges. Say when the rule was verified
 (`verified_at`) and pass on any `warnings`. `unknown` means PayWise doesn't know yet - never
@@ -120,6 +124,8 @@ MCP_APP_MIME_TYPE = "text/html;profile=mcp-app"
 UI_DIST = Path(__file__).parent / "ui" / "dist"
 RESTAURANT_OFFERS_UI = "ui://paywise/restaurant-offers.html"
 CARD_RANKING_UI = "ui://paywise/card-ranking.html"
+LOUNGE_ACCESS_UI = "ui://paywise/lounge-access.html"
+APP_URL = "https://paywise.vikramkumar.org"
 
 
 def _ui_meta(uri: str) -> dict:
@@ -156,6 +162,17 @@ def restaurant_offers_view() -> str:
 )
 def card_ranking_view() -> str:
     return _load_view("card-ranking")
+
+
+@paywise_mcp.resource(
+    LOUNGE_ACCESS_UI,
+    name="lounge_access_view",
+    title="Lounge access card",
+    mime_type=MCP_APP_MIME_TYPE,
+    meta=_VIEW_RESOURCE_META,
+)
+def lounge_access_view() -> str:
+    return _load_view("lounge-access")
 
 
 # ---------------------------------------------------------------------------
@@ -478,7 +495,33 @@ async def get_restaurant_offers(
 
 
 @paywise_mcp.tool(annotations=READ_ONLY)
-def get_lounge_access(ctx: Context, travel_date: Optional[str] = None) -> dict:
+def find_airport(ctx: Context, query: str) -> dict:
+    """Find an Indian airport PayWise has lounge data for, from a code, name or city
+    ("BLR", "Kempegowda", "Goa" - which has two airports).
+
+    Args:
+        query: Airport code, airport name or city.
+    """
+    _current_user_id(ctx)  # authenticated, but airport data isn't per user
+    db = SessionLocal()
+    try:
+        matches = search_airports(db, query)
+    finally:
+        db.close()
+    result = {"query": query, "airports": matches}
+    if not matches:
+        result["note"] = "No lounge data for that airport yet. PayWise covers 15 major Indian airports."
+    return result
+
+
+@paywise_mcp.tool(annotations=READ_ONLY, meta=_ui_meta(LOUNGE_ACCESS_UI))
+def get_lounge_access(
+    ctx: Context,
+    travel_date: Optional[str] = None,
+    airport: Optional[str] = None,
+    terminal: Optional[str] = None,
+    international: bool = False,
+) -> dict:
     """Which of the user's saved cards give free airport lounge access, best first.
 
     Each card has a `status`: eligible (free), conditional (free only after a spend target,
@@ -486,9 +529,16 @@ def get_lounge_access(ctx: Context, travel_date: Optional[str] = None) -> dict:
     lists each lounge type (domestic / international) with visits, how to get in, the
     source and when it was verified.
 
+    With `airport`, also returns `airport_lounges`: the lounges there, each with the user's
+    cards ranked. `match` is confirmed (the lounge is on that card's official list),
+    not_confirmed (the card has lounge access but this lounge isn't on its list) or unknown.
+
     Args:
         travel_date: Date of travel as YYYY-MM-DD. Defaults to today. Spend-based cards
             depend on the quarter you travel in.
+        airport: Optional airport code, name or city, e.g. "DEL", "Bengaluru".
+        terminal: Optional terminal, e.g. "T3", "T1B".
+        international: True for international departures (default: domestic).
     """
     user_id = _current_user_id(ctx)
     travel = None
@@ -500,8 +550,21 @@ def get_lounge_access(ctx: Context, travel_date: Optional[str] = None) -> dict:
     db = SessionLocal()
     try:
         result = lounge_status_for_user(db, user_id, travel_date=travel)
+        if airport:
+            matches = search_airports(db, airport)
+            if not matches:
+                result["airport_note"] = (f"No lounge data for {airport!r} yet. "
+                                          "PayWise covers 15 major Indian airports.")
+            else:
+                if len(matches) > 1 and matches[0]["iata"].lower() != airport.strip().lower():
+                    result["other_airports"] = matches[1:]
+                side = "international" if international else "domestic"
+                result["airport_lounges"] = airport_lounges_for_user(
+                    db, user_id, matches[0]["iata"], side=side, terminal=terminal, travel_date=travel)
+                result["app_url"] = f"{APP_URL}/lounge/airport/{matches[0]['iata']}?side={side}"
     finally:
         db.close()
+    result.setdefault("app_url", f"{APP_URL}/lounge")
     if not result["cards"]:
         result["note"] = "No cards saved. Add cards at paywise.vikramkumar.org."
     result["disclaimer"] = "Lounge rules change often. Confirm with the bank before relying on access."

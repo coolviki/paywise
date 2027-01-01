@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, Check, ExternalLink, HelpCircle, Lock, Minus } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ExternalLink, HelpCircle, Lock, MapPin, Minus } from 'lucide-react';
 import { Loading } from '../components/common/Loading';
 import { loungeService } from '../services/loungeService';
-import { LoungeAccessItem, LoungeCardResult, LoungeMyCards, LoungeStatus } from '../types';
+import { locationService } from '../services/locationService';
+import { AirportSummary, LoungeAccessItem, LoungeCardResult, LoungeMyCards, LoungeStatus } from '../types';
 
 const SECTIONS: { status: LoungeStatus; title: string }[] = [
   { status: 'eligible', title: 'Free now' },
@@ -125,6 +126,73 @@ function LoungeCard({ card }: { card: LoungeCardResult }) {
   );
 }
 
+function AirportFinder() {
+  const navigate = useNavigate();
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<AirportSummary[]>([]);
+  const [status, setStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (query.trim().length < 2) {
+      setResults([]);
+      return;
+    }
+    const id = setTimeout(() => {
+      loungeService.searchAirports(query.trim()).then(setResults).catch(() => setResults([]));
+    }, 250);
+    return () => clearTimeout(id);
+  }, [query]);
+
+  const nearMe = async () => {
+    setStatus('Finding the nearest airport…');
+    try {
+      const { latitude, longitude } = await locationService.getCurrentPosition();
+      const airports = await loungeService.nearbyAirports(latitude, longitude);
+      if (airports.length) {
+        navigate(`/lounge/airport/${airports[0].iata}`);
+      } else {
+        setStatus('No airport with lounge data within 150 km. Search for one instead.');
+      }
+    } catch {
+      setStatus("Couldn't get your location. Search for the airport instead.");
+    }
+  };
+
+  return (
+    <section className="bg-primary-500 text-white rounded-2xl p-4 space-y-3">
+      <h2 className="text-lg font-bold flex items-center gap-2">
+        <MapPin className="w-5 h-5" aria-hidden="true" /> Flying soon?
+      </h2>
+      <p className="text-sm">See the lounges at your airport and which of your cards get you in.</p>
+      <button onClick={nearMe} className="w-full h-11 rounded-xl bg-white text-primary-700 font-semibold">
+        Find lounges near me
+      </button>
+      {status && <p className="text-xs text-primary-50">{status}</p>}
+      <label htmlFor="airport-search" className="block text-xs font-medium text-primary-50">Or search an airport</label>
+      <input
+        id="airport-search"
+        type="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Delhi, BLR, Kempegowda…"
+        className="w-full h-11 rounded-xl px-3 text-sm text-gray-900 bg-white"
+      />
+      {results.length > 0 && (
+        <ul className="bg-white rounded-xl text-gray-900 divide-y divide-gray-100">
+          {results.map((a) => (
+            <li key={a.iata}>
+              <button onClick={() => navigate(`/lounge/airport/${a.iata}`)} className="w-full text-left px-3 py-2.5">
+                <span className="font-medium">{a.city}</span>{' '}
+                <span className="text-gray-500 text-sm">{a.iata} · {a.name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function LoungeAccess() {
   const navigate = useNavigate();
   const [travelDate, setTravelDate] = useState('');
@@ -159,6 +227,8 @@ export function LoungeAccess() {
       </div>
 
       <div className="p-4 space-y-6 max-w-2xl mx-auto">
+        <AirportFinder />
+
         <div className="flex items-center justify-between gap-3">
           <label htmlFor="travel-date" className="text-sm text-gray-600 dark:text-gray-400">
             Travelling on

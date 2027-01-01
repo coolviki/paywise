@@ -449,3 +449,52 @@ export interface LoungeCoverageItem {
   state: 'checked' | 'needs_check' | 'conflicting' | 'review_overdue' | 'not_checked';
   review_due: string | null;
 }
+
+export interface AirportSummary {
+  iata: string;
+  name: string;
+  city: string;
+  lat: number;
+  lng: number;
+  distance_km?: number;
+  at_airport?: boolean;
+}
+
+export type LoungeMatch = 'confirmed' | 'not_confirmed' | 'unknown';
+
+export interface CardAtLounge {
+  card_id: string;
+  card_name: string;
+  bank: string | null;
+  status: LoungeStatus;
+  match: LoungeMatch;
+  headline: string;
+  visits_label: string | null;
+  how_to_use: string[];
+  program_name: string | null;
+  spend_text: string | null;
+  accepted_via: { source_url: string; excerpt: string; notes: string | null; confidence: string } | null;
+  warnings: string[];
+}
+
+export interface AirportLounge {
+  id: string;
+  key: string;
+  name: string;
+  terminal: string;
+  side: 'domestic' | 'international';
+  operator: string | null;
+  cards: CardAtLounge[];
+  counts: Record<LoungeMatch, number>;
+  cards_without_access: number;
+}
+
+export interface AirportLounges {
+  airport: AirportSummary;
+  side: 'domestic' | 'international';
+  terminal: string | null;
+  terminals: string[];
+  travel_date: string;
+  lounges: AirportLounge[];
+  your_cards: number;
+}

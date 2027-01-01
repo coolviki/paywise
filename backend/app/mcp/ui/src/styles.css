@@ -103,3 +103,5 @@ button:hover, .linkbtn:hover { background: var(--pw-bg-2); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .skel { height: 74px; border-radius: var(--pw-radius-sm); background: var(--pw-bg-2); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.55; } }
+.chip.good { background: var(--pw-good-bg); color: var(--pw-good); font-weight: 600; }
+.chip.warn { background: var(--pw-warn-bg); color: var(--pw-warn); font-weight: 600; }
