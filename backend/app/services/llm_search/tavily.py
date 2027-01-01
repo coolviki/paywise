@@ -10,8 +10,7 @@ import logging
 from typing import List, Optional, AsyncIterator
 import httpx
 
-from .base import LLMSearchProvider, RestaurantOffer, SearchResult, Platform, PLATFORM_INFO
-from .district_scraper import get_district_scraper
+from .base import LLMSearchProvider, RestaurantOffer, SearchResult, Platform, PLATFORM_INFO, platform_domains
 import urllib.parse
 
 logger = logging.getLogger(__name__)
@@ -76,7 +75,7 @@ class TavilyProvider(LLMSearchProvider):
             self._client = httpx.AsyncClient(timeout=60.0)
         return self._client
 
-    async def _tavily_search(self, query: str) -> dict:
+    async def _tavily_search(self, query: str, domains: Optional[List[str]] = None) -> dict:
         """Perform Tavily search."""
         client = await self._get_client()
 
@@ -87,21 +86,17 @@ class TavilyProvider(LLMSearchProvider):
             "include_answer": True,
             "include_raw_content": False,
             "max_results": 10,
-            "include_domains": [
-                "swiggy.com",
-                "eazydiner.com",
-                "dineout.co.in",
-                "district.in",
-                "thedistrict.in",
-                "magicpin.in",
-            ],
+            # The platforms' own pages only - aggregators list stale, chain-wide coupons
+            "include_domains": domains or platform_domains(None),
         }
 
         response = await client.post(f"{self.TAVILY_URL}/search", json=payload)
         response.raise_for_status()
         return response.json()
 
-    async def _gemini_extract(self, search_results: dict, restaurant_name: str, city: str) -> dict:
+    async def _gemini_extract(self, search_results: dict, restaurant_name: str, city: str,
+                              platforms: Optional[List[Platform]] = None,
+                              page_url: Optional[str] = None) -> dict:
         """Use Gemini to extract structured offers from search results."""
         client = await self._get_client()
 
@@ -115,7 +110,9 @@ class TavilyProvider(LLMSearchProvider):
 
         context = "\n\n".join(context_parts)
 
-        prompt = f"""Based on the following search results about restaurant offers for "{restaurant_name}" in {city}, extract all dine-in offers in JSON format.
+        prompt = f"""{self._build_search_prompt(restaurant_name, city, platforms, page_url)}
+
+Use ONLY the search results below. Extract the offers in JSON format.
 
 Search Results:
 {context}
@@ -155,7 +152,8 @@ Platform mapping:
 - District → "district"
 
 IMPORTANT: List restaurant offers AND bank offers SEPARATELY. They can be STACKED by the user.
-Only include currently valid offers. Return empty offers array if no valid offers found."""
+Only include currently valid offers shown for this restaurant. If there are none, return an
+empty offers array - never an entry like "no offer found" or "not verified"."""
 
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
@@ -189,87 +187,49 @@ Only include currently valid offers. Return empty offers array if no valid offer
         city: str,
         platforms: Optional[List[Platform]] = None,
         parallel: bool = True,
+        page_url: Optional[str] = None,
     ) -> SearchResult:
         """Search for restaurant offers using Tavily + Gemini."""
         # If multiple platforms and parallel mode, make parallel calls for each platform
         if parallel and platforms and len(platforms) > 1:
             return await self._search_parallel(restaurant_name, city, platforms)
 
-        return await self._search_single_platform(restaurant_name, city, platforms)
+        return await self._search_single_platform(restaurant_name, city, platforms, page_url)
 
     async def _search_single_platform(
         self,
         restaurant_name: str,
         city: str,
         platforms: Optional[List[Platform]] = None,
+        page_url: Optional[str] = None,
     ) -> SearchResult:
-        """Search for offers on a single platform."""
+        """Search for offers on the given platforms (all when None)."""
+        platform_names = [PLATFORM_INFO[p]["display_name"] for p in platforms or
+                          [Platform.SWIGGY_DINEOUT, Platform.EAZYDINER, Platform.DISTRICT]]
+        query = f"{restaurant_name} {city} dine-in offers bank card discounts {' '.join(platform_names)}"
+
+        search_results = await self._tavily_search(query, platform_domains(platforms))
+        sources = [r["url"] for r in search_results.get("results", [])]
+        extracted = await self._gemini_extract(search_results, restaurant_name, city, platforms, page_url)
+
         offers = []
-        sources = []
+        for item in extracted.get("offers", []):
+            platform = self._map_platform(item.get("platform", "unknown"))
+            platform_url, app_link = _build_platform_urls(platform, restaurant_name, city)
+            offers.append(RestaurantOffer(
+                platform=platform,
+                platform_display_name=self._get_platform_display_name(platform),
+                offer_type=item.get("offer_type", "general"),
+                discount_text=item.get("discount_text", ""),
+                discount_percentage=item.get("discount_percentage"),
+                max_discount=item.get("max_discount"),
+                bank_name=item.get("bank_name"),
+                conditions=item.get("conditions"),
+                coupon_code=item.get("coupon_code"),
+                app_link=app_link,
+                platform_url=platform_url,
+            ))
 
-        # If searching specifically for District, use direct scraper
-        if platforms and len(platforms) == 1 and platforms[0] == Platform.DISTRICT:
-            logger.info(f"Using District scraper for {restaurant_name} in {city}")
-            district_offers = await self._get_district_offers(restaurant_name, city)
-            return SearchResult(
-                restaurant_name=restaurant_name,
-                city=city,
-                offers=district_offers,
-                summary=f"Found {len(district_offers)} offers on District" if district_offers else None,
-                sources=["district.in"],
-                provider=self.provider_name,
-            )
-
-        # Build search query for other platforms
-        platform_names = ["Swiggy Dineout", "EazyDiner"]
-        if platforms:
-            platform_map = {
-                Platform.SWIGGY_DINEOUT: "Swiggy Dineout",
-                Platform.EAZYDINER: "EazyDiner",
-                Platform.DISTRICT: "District",
-            }
-            platform_names = [platform_map.get(p, p.value) for p in platforms if p != Platform.DISTRICT]
-
-        # Only search if we have non-District platforms
-        if platform_names:
-            query = f"{restaurant_name} {city} dine-in offers discounts {' '.join(platform_names)} bank card offers 2024"
-
-            # Search
-            search_results = await self._tavily_search(query)
-
-            # Extract sources
-            sources = [r["url"] for r in search_results.get("results", [])]
-
-            # Extract structured offers
-            extracted = await self._gemini_extract(search_results, restaurant_name, city)
-
-            # Convert to RestaurantOffer objects
-            for item in extracted.get("offers", []):
-                platform = self._map_platform(item.get("platform", "unknown"))
-                platform_url, app_link = _build_platform_urls(platform, restaurant_name, city)
-                offers.append(RestaurantOffer(
-                    platform=platform,
-                    platform_display_name=self._get_platform_display_name(platform),
-                    offer_type=item.get("offer_type", "general"),
-                    discount_text=item.get("discount_text", ""),
-                    discount_percentage=item.get("discount_percentage"),
-                    max_discount=item.get("max_discount"),
-                    bank_name=item.get("bank_name"),
-                    conditions=item.get("conditions"),
-                    coupon_code=item.get("coupon_code"),
-                    app_link=app_link,
-                    platform_url=platform_url,
-                ))
-
-        # If District is in the platforms list, also fetch from District scraper
-        if platforms is None or Platform.DISTRICT in platforms:
-            logger.info(f"Also fetching District offers for {restaurant_name} in {city}")
-            district_offers = await self._get_district_offers(restaurant_name, city)
-            offers.extend(district_offers)
-            if district_offers:
-                sources.append("district.in")
-
-        # Filter offers by user's selected platforms
         if platforms:
             offers = [o for o in offers if o.platform in platforms]
 
@@ -277,61 +237,10 @@ Only include currently valid offers. Return empty offers array if no valid offer
             restaurant_name=restaurant_name,
             city=city,
             offers=offers,
-            summary=None,
+            summary=extracted.get("summary"),
             sources=sources,
             provider=self.provider_name,
         )
-
-    async def _get_district_offers(self, restaurant_name: str, city: str) -> List[RestaurantOffer]:
-        """Get offers from District using direct HTML scraping.
-
-        District.in is poorly indexed by search engines, so LLM search returns nothing.
-        We use direct scraping to reliably fetch offers from the District website.
-        """
-        try:
-            from .district_scraper import get_district_scraper
-
-            logger.info(f"[DISTRICT] Using direct scraper for: {restaurant_name} in {city}")
-
-            # Use the direct District scraper instead of LLM search
-            scraper = get_district_scraper()
-            offers = await scraper.get_offers(restaurant_name, city)
-
-            logger.info(f"[DISTRICT] Direct scraper found {len(offers)} offers")
-            return offers
-
-        except Exception as e:
-            logger.error(f"[DISTRICT] Error fetching District offers: {e}")
-            return []
-
-    async def _gemini_extract_simple(self, prompt: str) -> dict:
-        """Simple Gemini extraction for District offers."""
-        client = await self._get_client()
-
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": 0.1,
-                "topP": 0.8,
-                "maxOutputTokens": 1024,
-            },
-        }
-
-        url = f"{self.GEMINI_URL}/models/{self.gemini_model}:generateContent?key={self.gemini_api_key}"
-        response = await client.post(url, json=payload)
-        response.raise_for_status()
-
-        data = response.json()
-        content = data["candidates"][0]["content"]["parts"][0]["text"]
-
-        json_match = re.search(r'\{[\s\S]*\}', content)
-        if json_match:
-            try:
-                return json.loads(json_match.group())
-            except json.JSONDecodeError:
-                pass
-
-        return {"offers": []}
 
     async def _search_parallel(
         self,

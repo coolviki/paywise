@@ -45,6 +45,72 @@ PLATFORM_INFO = {
 }
 
 
+# Each platform's own domains, for restricting LLM web search to them
+PLATFORM_DOMAINS = {
+    Platform.SWIGGY_DINEOUT: ["swiggy.com"],
+    Platform.EAZYDINER: ["eazydiner.com"],
+    Platform.DISTRICT: ["district.in"],
+}
+
+
+def platform_domains(platforms: Optional[List[Platform]]) -> List[str]:
+    chosen = platforms or list(PLATFORM_DOMAINS)
+    return [d for p in chosen for d in PLATFORM_DOMAINS.get(p, [])]
+
+# Checked in order: a card named after a partner ("HSBC Taj") belongs to the bank,
+# and specific names must come before the generic ones they contain.
+def detect_bank(text: str) -> Optional[str]:
+    """Detect bank name from offer text."""
+    text_lower = text.lower()
+
+    bank_patterns = {
+        # Before 'indian bank' / 'citi', which they contain or resemble
+        'south indian bank': 'South Indian Bank',
+        'central bank': 'Central Bank of India',
+        'city union': 'City Union Bank',
+        'hdfc': 'HDFC',
+        'icici': 'ICICI',
+        'axis': 'Axis',
+        'sbi': 'SBI',
+        'kotak': 'Kotak',
+        'amex': 'American Express',
+        'american express': 'American Express',
+        'hsbc': 'HSBC',
+        'rbl': 'RBL',
+        'idfc': 'IDFC First',
+        'yes bank': 'Yes Bank',
+        'au bank': 'AU Bank',
+        'au small finance': 'AU Bank',
+        'cheq au': 'AU Bank',
+        'federal': 'Federal Bank',
+        'indusind': 'IndusInd',
+        'pnb': 'PNB',
+        'punjab national': 'PNB',
+        'bob': 'Bank of Baroda',
+        'bank of baroda': 'Bank of Baroda',
+        'canara': 'Canara Bank',
+        'union bank': 'Union Bank',
+        'indian bank': 'Indian Bank',
+        'citi': 'Citi',
+        'citibank': 'Citi',
+        'standard chartered': 'Standard Chartered',
+        'sc bank': 'Standard Chartered',
+        'dbs': 'DBS',
+        'taj': 'Taj (IHCL)',
+        'tide': 'Tide',
+        'bandhan': 'Bandhan Bank',
+        'deutsche': 'Deutsche Bank',
+        'idbi': 'IDBI Bank',
+        'onecard': 'OneCard',
+    }
+
+    for pattern, name in bank_patterns.items():
+        if pattern in text_lower:
+            return name
+
+    return None
+
+
 class RestaurantOffer(BaseModel):
     """Structured restaurant offer from a platform."""
     platform: Platform
@@ -206,17 +272,32 @@ class LLMSearchProvider(ABC):
         restaurant_name: str,
         city: str,
         platforms: Optional[List[Platform]] = None,
+        page_url: Optional[str] = None,
     ) -> str:
-        """Build the search prompt for the LLM."""
-        # Default to the main 3 platforms
-        if platforms:
-            platform_names = [PLATFORM_INFO.get(p, {}).get("display_name", p.value) for p in platforms]
-        else:
-            platform_names = ["Swiggy Dineout", "EazyDiner", "District"]
+        """Build the search prompt for the LLM.
 
-        platforms_str = ", ".join(platform_names)
+        This runs as the fallback when the platform's page couldn't be found or
+        read directly, so it steers the model to the platform's own page for the
+        exact outlet and away from aggregator sites and other outlets of a chain.
+        """
+        platforms = platforms or [Platform.SWIGGY_DINEOUT, Platform.EAZYDINER, Platform.DISTRICT]
+        platform_lines = "\n".join(
+            f"- {PLATFORM_INFO[p]['display_name']}: {', '.join(PLATFORM_DOMAINS[p])}" for p in platforms
+        )
+        page_hint = (
+            f"\nThe restaurant's page on the platform is {page_url} - read the offers from that page.\n"
+            if page_url else ""
+        )
 
-        return f"""Find current dine-in offers for "{restaurant_name}" in {city} from: {platforms_str}.
+        return f"""Find current dine-in offers for "{restaurant_name}" in {city} on these platforms:
+{platform_lines}
+{page_hint}
+WHERE TO LOOK:
+- Only the platform's own restaurant page for this exact outlet (the domains above).
+- Chains have many outlets: use the outlet in the location the user gave ("{city}").
+  Never mix in offers from another outlet or another restaurant.
+- Ignore coupon/aggregator sites (GrabOn, CouponDunia, etc.), news articles and
+  platform-wide promotions that the restaurant's page doesn't show.
 
 There are TWO types of offers that can be COMBINED/STACKED:
 
@@ -226,7 +307,7 @@ There are TWO types of offers that can be COMBINED/STACKED:
 - These are available to ALL customers regardless of payment method
 
 **TYPE 2: BANK/PAYMENT OFFERS** (additional discount with specific bank cards)
-- HDFC, ICICI, Axis, SBI, Kotak, IndusInd, RBL, IDFC, Yes Bank, Amex offers
+- HDFC, ICICI, Axis, SBI, Kotak, IndusInd, RBL, IDFC, Yes Bank, Amex, HSBC offers
 - Example: "25% off up to ₹1000 with IndusInd Bank Credit Card"
 - These are ADDITIONAL and can be STACKED with restaurant offers
 
@@ -236,13 +317,15 @@ IMPORTANT RULES:
 3. Do NOT include cashback or rewards - only instant discounts on bill
 4. For EazyDiner: "Payeazy" is the payment method, not an offer - look for actual % discounts
 5. Be specific with numbers: "25% off up to ₹500" not just "discount available"
+6. If you cannot find this restaurant's page or it shows no offers, return NO offers.
+   Never return a placeholder such as "no offer was verified" - an empty list is the right answer.
 
 For each offer, provide:
 - Platform name
 - Whether it's a "restaurant" offer or "bank_offer"
 - Discount percentage and max cap in ₹
 - Bank name (only for bank offers)
-- Conditions (min bill, valid days)"""
+- Conditions (min bill, valid days, validity date)"""
 
     def _parse_offer_text(self, text: str, platform: Platform, restaurant_name: str = "", city: str = "") -> Optional[RestaurantOffer]:
         """
