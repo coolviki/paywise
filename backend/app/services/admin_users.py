@@ -44,8 +44,9 @@ def _card(pm: PaymentMethod) -> dict:
 
 
 def list_active_users(db: Session, days: int) -> dict:
-    """Users who signed in, or used the Claude connector, in the last `days` days."""
-    since = datetime.utcnow() - timedelta(days=days)
+    """Users who signed in, or used the Claude connector, in the last `days` days.
+    0 means every user, including any with no recorded activity (listed last)."""
+    since = datetime.utcnow() - timedelta(days=days) if days else None
     connector_use = dict(
         db.query(McpApiKey.user_id, func.max(McpApiKey.last_used_at))
         .filter(McpApiKey.last_used_at.isnot(None))
@@ -56,9 +57,9 @@ def list_active_users(db: Session, days: int) -> dict:
     for user in db.query(User).all():
         connector_at = connector_use.get(user.id)
         last_active = max((t for t in (user.last_login, connector_at) if t), default=None)
-        if last_active and last_active >= since:
+        if since is None or (last_active and last_active >= since):
             users.append((last_active, connector_at, user))
-    users.sort(key=lambda row: row[0], reverse=True)
+    users.sort(key=lambda row: row[0] or datetime.min, reverse=True)
 
     cards: dict = {}
     methods = (

@@ -394,7 +394,7 @@ class ActiveUser(BaseModel):
     joined_at: Optional[datetime] = None
     last_login: Optional[datetime] = None
     connector_last_used: Optional[datetime] = None
-    last_active: datetime
+    last_active: Optional[datetime] = None
     cards: List[ActiveUserCard]
 
 
