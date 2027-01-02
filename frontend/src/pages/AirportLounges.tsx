@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, ExternalLink, HelpCircle, Lock } from 'lucide-react';
+import { LoungeReports } from '../components/LoungeReports';
 import { Loading } from '../components/common/Loading';
 import { loungeService } from '../services/loungeService';
-import { AirportLounge, AirportLounges as AirportLoungesData, CardAtLounge } from '../types';
+import { AirportLounge, AirportLounges as AirportLoungesData, CardAtLounge, SavedCard } from '../types';
 
 function CardLine({ entry, rank, showSteps }: { entry: CardAtLounge; rank: number; showSteps: boolean }) {
   const confirmed = entry.match === 'confirmed';
@@ -61,7 +62,7 @@ function CardLine({ entry, rank, showSteps }: { entry: CardAtLounge; rank: numbe
   );
 }
 
-function LoungeCard({ lounge }: { lounge: AirportLounge }) {
+function LoungeCard({ lounge, cards, onChanged }: { lounge: AirportLounge; cards: SavedCard[]; onChanged: () => Promise<void> }) {
   const confirmed = lounge.cards.filter((c) => c.match === 'confirmed');
   const free = confirmed.filter((c) => c.status === 'eligible').length;
   const summary = confirmed.length
@@ -114,6 +115,7 @@ function LoungeCard({ lounge }: { lounge: AirportLounge }) {
           )}
         </div>
       </details>
+      <LoungeReports lounge={lounge} cards={cards} onChanged={onChanged} />
     </article>
   );
 }
@@ -138,6 +140,15 @@ export function AirportLounges() {
       cancelled = true;
     };
   }, [iata, side, terminal]);
+
+  // After a report is saved: refresh in place, keeping the page on screen
+  const reload = async () => {
+    try {
+      setData(await loungeService.airport(iata, { side, terminal }));
+    } catch {
+      setError('Saved, but the page could not refresh. Please reload it.');
+    }
+  };
 
   const update = (next: Record<string, string | null>) => {
     const p = new URLSearchParams(params);
@@ -199,7 +210,7 @@ export function AirportLounges() {
               <p className="text-sm text-gray-600 dark:text-gray-400">No lounges on the banks' lists here yet.</p>
             )}
             <div className="space-y-3">
-              {data.lounges.map((l) => <LoungeCard key={l.id} lounge={l} />)}
+              {data.lounges.map((l) => <LoungeCard key={l.id} lounge={l} cards={data.my_cards} onChanged={reload} />)}
             </div>
 
             <p className="text-xs text-gray-500 dark:text-gray-400">

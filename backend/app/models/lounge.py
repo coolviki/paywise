@@ -8,7 +8,7 @@ the old version gets an `effective_to` date and a new version starts on
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
@@ -191,3 +191,44 @@ class LoungeVisit(Base):
 
     def __repr__(self):
         return f"<LoungeVisit {self.lounge_id} {self.card_id} {self.outcome}>"
+
+
+REPORT_STATUSES = ("pending", "approved", "rejected")
+
+
+class LoungeReport(Base):
+    """What a user says happened with their own card at a lounge. Only they see it until an
+    admin approves it; approval copies it to an anonymous LoungeVisit, which is the only
+    thing other users' answers are built from."""
+    __tablename__ = "lounge_reports"
+    __table_args__ = (
+        UniqueConstraint("user_id", "lounge_id", "card_id", "visited_on", name="uq_lounge_report_per_visit"),
+    )
+
+    id = Column(UUID, primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    lounge_id = Column(UUID, ForeignKey("lounges.id", ondelete="CASCADE"), nullable=False, index=True)
+    card_id = Column(UUID, ForeignKey("cards.id", ondelete="CASCADE"), nullable=False)
+    outcome = Column(String(20), nullable=False)
+    visited_on = Column(Date, nullable=False)
+    notes = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default="pending", index=True)
+    revision = Column(Integer, nullable=False, default=1)  # so an admin can't approve text they haven't seen
+    visit_id = Column(UUID, ForeignKey("lounge_visits.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    reviewed_at = Column(DateTime, nullable=True)
+
+    lounge = relationship("Lounge")
+    card = relationship("Card")
+    visit = relationship("LoungeVisit")
+
+
+class LoungeReportUsage(Base):
+    """Reports and edits a user sent per day. Kept apart from the reports so that deleting
+    one doesn't win back quota."""
+    __tablename__ = "lounge_report_usage"
+
+    user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    day = Column(Date, primary_key=True)
+    count = Column(Integer, nullable=False, default=0)

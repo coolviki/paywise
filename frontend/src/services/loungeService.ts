@@ -8,15 +8,24 @@ import {
   LoungeCoverageItem,
   LoungeMyCards,
   LoungeProgram,
+  LoungeReport,
   LoungeRule,
   LoungeVisit,
   LoungeVisitOutcome,
+  PendingLoungeReport,
 } from '../types';
 
 export type LoungeRuleInput = Omit<
   LoungeRule,
   'id' | 'card_id' | 'status' | 'verified_at' | 'seed_key' | 'unlock_model' | 'lounge_set'
 > & { unlock_model?: string; lounge_set?: string | null };
+
+export interface LoungeReportInput {
+  card_id: string;
+  outcome: LoungeVisitOutcome;
+  visited_on: string;
+  notes: string | null;
+}
 
 export const loungeService = {
   async myCards(travelDate?: string): Promise<LoungeMyCards> {
@@ -50,7 +59,35 @@ export const loungeService = {
     return res.data;
   },
 
+  async addReport(report: LoungeReportInput & { lounge_id: string }): Promise<LoungeReport> {
+    const res = await api.post<LoungeReport>('/lounge/reports', report);
+    return res.data;
+  },
+
+  async editReport(reportId: string, report: LoungeReportInput): Promise<LoungeReport> {
+    const res = await api.put<LoungeReport>(`/lounge/reports/${reportId}`, report);
+    return res.data;
+  },
+
+  async deleteReport(reportId: string): Promise<void> {
+    await api.delete(`/lounge/reports/${reportId}`);
+  },
+
   // Admin
+  async pendingReports(): Promise<PendingLoungeReport[]> {
+    const res = await api.get<PendingLoungeReport[]>('/admin/lounge/reports');
+    return res.data;
+  },
+
+  async approveReport(reportId: string, revision: number, notes: string | null): Promise<LoungeVisit> {
+    const res = await api.post<LoungeVisit>(`/admin/lounge/reports/${reportId}/approve`, { revision, notes });
+    return res.data;
+  },
+
+  async rejectReport(reportId: string, revision: number): Promise<void> {
+    await api.post(`/admin/lounge/reports/${reportId}/reject`, { revision });
+  },
+
   async coverage(includeUnheld = false): Promise<LoungeCoverageItem[]> {
     const res = await api.get<LoungeCoverageItem[]>('/admin/lounge/coverage', {
       params: { include_unheld: includeUnheld },

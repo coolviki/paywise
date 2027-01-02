@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { loungeService } from '../../services/loungeService';
 import { DirectoryAirport, LoungeCoverageItem, LoungeVisit, LoungeVisitOutcome } from '../../types';
+import { LoungeReportQueue } from './LoungeReportQueue';
 
 const inputClass =
   'w-full h-10 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 text-sm text-gray-900 dark:text-white';
@@ -126,6 +127,8 @@ export function LoungeVisits({ onOpenCard }: { onOpenCard: (cardId: string) => v
   };
 
   return (
+    <div className="space-y-6">
+    <LoungeReportQueue onApproved={loadVisits} onOpenCard={onOpenCard} />
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <form onSubmit={submit} className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700 p-4 space-y-3 self-start">
         <div>
@@ -254,6 +257,7 @@ export function LoungeVisits({ onOpenCard }: { onOpenCard: (cardId: string) => v
           {visits.length === 0 && <li className="px-4 py-6 text-center text-sm text-gray-500">No visits recorded yet.</li>}
         </ul>
       </section>
+    </div>
     </div>
   );
 }

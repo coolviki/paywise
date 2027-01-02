@@ -12,19 +12,24 @@ from sqlalchemy.orm import Session, joinedload
 from ..core.database import get_db
 from ..core.security import get_current_admin, get_current_user
 from ..models.card import Card, PaymentMethod
-from ..models.lounge import Airport, CardLoungeRule, Lounge, LoungeProgram, LoungeVisit
+from ..models.lounge import Airport, CardLoungeRule, Lounge, LoungeProgram, LoungeReport, LoungeVisit
 from ..models.user import User
 from ..schemas.lounge import (
     LoungeCoverageItem,
     LoungeCreate,
     LoungeProgramBase,
     LoungeProgramResponse,
+    LoungeReportApprove,
+    LoungeReportCreate,
+    LoungeReportReject,
+    LoungeReportUpdate,
     LoungeRuleCreate,
     LoungeRuleFields,
     LoungeRuleResponse,
     LoungeRuleSupersede,
     LoungeVisitCreate,
 )
+from ..services import lounge_reports as reports
 from ..services.lounge_service import (
     SIDE_SCOPES,
     VISIT_LABELS,
@@ -86,7 +91,34 @@ async def airport_lounges(
                                       travel_date=travel_date)
     if result is None:
         raise HTTPException(status_code=404, detail="We don't have lounge data for that airport yet")
+    mine = {}
+    for r in reports.user_reports(db, current_user.id, [UUID(l["id"]) for l in result["lounges"]]):
+        mine.setdefault(str(r.lounge_id), []).append(reports.report_dict(r))
+    for lounge in result["lounges"]:
+        lounge["my_reports"] = mine.get(lounge["id"], [])
+    result["my_cards"] = reports.saved_cards(db, current_user.id)
     return result
+
+
+@router.post("/reports", status_code=status.HTTP_201_CREATED)
+async def report_lounge_visit(body: LoungeReportCreate, current_user: User = Depends(get_current_user),
+                              db: Session = Depends(get_db)):
+    """"Did your card work here?" Only the reporter sees it until an admin approves it."""
+    return reports.report_dict(reports.create_report(db, current_user.id, body))
+
+
+@router.put("/reports/{report_id}")
+async def edit_lounge_report(report_id: UUID, body: LoungeReportUpdate,
+                             current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Change your own report. If it was already shared, that stops until it's approved again."""
+    return reports.report_dict(reports.edit_report(db, current_user.id, report_id, body))
+
+
+@router.delete("/reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_lounge_report(report_id: UUID, current_user: User = Depends(get_current_user),
+                               db: Session = Depends(get_db)):
+    """Delete your own report, and the shared copy if there is one."""
+    reports.delete_report(db, current_user.id, report_id)
 
 
 # ----------------------------------------------------------------- admin
@@ -421,5 +453,32 @@ async def delete_visit(visit_id: UUID, db: Session = Depends(get_db), admin: Use
     visit = db.get(LoungeVisit, visit_id)
     if not visit:
         raise HTTPException(status_code=404, detail="Visit not found")
+    # If it came from a user's report, that report is no longer shared
+    db.query(LoungeReport).filter(LoungeReport.visit_id == visit.id).update(
+        {"status": "rejected", "visit_id": None}, synchronize_session=False)
     db.delete(visit)
     db.commit()
+
+
+@admin_router.get("/reports")
+async def list_pending_reports(limit: int = Query(100, ge=1, le=200), db: Session = Depends(get_db),
+                               admin: User = Depends(get_current_admin)):
+    """Users' reports waiting for review, oldest first. Who sent them is not included."""
+    return [{**reports.report_dict(r), "revision": r.revision, "lounge": _lounge_dict(r.lounge),
+             "airport": {"iata": r.lounge.airport.iata, "city": r.lounge.airport.city}}
+            for r in reports.pending_reports(db, limit)]
+
+
+@admin_router.post("/reports/{report_id}/approve")
+async def approve_lounge_report(report_id: UUID, body: LoungeReportApprove, db: Session = Depends(get_db),
+                                admin: User = Depends(get_current_admin)):
+    """Share the report, anonymously, with every holder of the card."""
+    visit = reports.approve_report(db, report_id, body.revision, body.notes)
+    return {**_visit_out(visit), "rule_hint": _rule_hint(db, visit.card, visit.lounge, visit.outcome)}
+
+
+@admin_router.post("/reports/{report_id}/reject", status_code=status.HTTP_204_NO_CONTENT)
+async def reject_lounge_report(report_id: UUID, body: LoungeReportReject, db: Session = Depends(get_db),
+                               admin: User = Depends(get_current_admin)):
+    """Don't share it. The reporter still sees their own report."""
+    reports.reject_report(db, report_id, body.revision)
