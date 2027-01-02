@@ -149,7 +149,7 @@ export function AirportLounges() {
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pb-20">
       <div className="sticky top-0 bg-white dark:bg-gray-800 border-b border-gray-100 dark:border-gray-700 z-10">
         <div className="flex items-center gap-3 p-4">
-          <button onClick={() => navigate('/lounge')} aria-label="Back" className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
+          <button onClick={() => navigate('/lounge')} aria-label="Back to lounge access" className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
             <ArrowLeft className="w-5 h-5" />
           </button>
           <h1 className="text-lg font-semibold text-gray-900 dark:text-white">Airport lounges</h1>
