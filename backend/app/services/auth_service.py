@@ -1,3 +1,6 @@
+import logging
+import re
+import time
 from datetime import datetime
 from typing import Optional
 from sqlalchemy.orm import Session
@@ -8,49 +11,94 @@ from ..schemas.user import UserCreate, TokenResponse, UserResponse
 from ..core.security import create_access_token
 from ..core.config import settings
 
+logger = logging.getLogger(__name__)
+
+
+CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com"
+DEFAULT_CERTS_TTL = 3600  # used when Google's response has no max-age
+MIN_REFETCH_SECONDS = 60  # so tokens with made-up key ids can't make us hammer Google
+CLOCK_SKEW_SECONDS = 60
+
+
+class SigningKeysUnavailable(Exception):
+    """Google's public keys couldn't be fetched, so no token can be checked right now."""
+
 
 class AuthService:
-    GOOGLE_CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com"
-    _cached_certs = None
+    _certs: dict = {}
+    _certs_expire_at: float = 0
+    _certs_fetched_at: float = 0
 
-    @staticmethod
-    async def get_google_certs() -> dict:
-        """Fetch Google's public certificates for Firebase token verification."""
-        if AuthService._cached_certs:
-            return AuthService._cached_certs
-        async with httpx.AsyncClient() as client:
-            response = await client.get(AuthService.GOOGLE_CERTS_URL)
-            if response.status_code == 200:
-                AuthService._cached_certs = response.json()
-                return AuthService._cached_certs
-        return {}
-
-    @staticmethod
-    async def verify_google_token(id_token: str) -> Optional[dict]:
-        """Verify Firebase ID token and return user info."""
+    @classmethod
+    async def _fetch_certs(cls) -> None:
+        now = time.time()
         try:
-            # Decode token header to get key ID
-            unverified_header = jwt.get_unverified_header(id_token)
-            kid = unverified_header.get("kid")
+            async with httpx.AsyncClient(timeout=10) as client:
+                response = await client.get(CERTS_URL)
+                response.raise_for_status()
+                certs = response.json()
+        except (httpx.HTTPError, ValueError) as e:
+            raise SigningKeysUnavailable(str(e)) from e
+        max_age = re.search(r"max-age=(\d+)", response.headers.get("cache-control", ""))
+        cls._certs = certs
+        cls._certs_fetched_at = now
+        cls._certs_expire_at = now + (int(max_age.group(1)) if max_age else DEFAULT_CERTS_TTL)
 
-            # Decode claims without verification for user info
-            # In production, you should verify with Firebase Admin SDK
-            unverified_claims = jwt.get_unverified_claims(id_token)
+    @classmethod
+    async def _get_cert(cls, kid: str) -> Optional[str]:
+        """Google's certificate for a key id. Google rotates these, so they are refetched
+        when they expire, or when a token names a key we haven't seen."""
+        now = time.time()
+        if now >= cls._certs_expire_at:
+            await cls._fetch_certs()
+        elif kid not in cls._certs and now - cls._certs_fetched_at > MIN_REFETCH_SECONDS:
+            await cls._fetch_certs()
+        return cls._certs.get(kid)
 
-            # Extract user info from Firebase token claims
-            return {
-                "sub": unverified_claims.get("user_id") or unverified_claims.get("sub"),
-                "email": unverified_claims.get("email"),
-                "name": unverified_claims.get("name", unverified_claims.get("email", "").split("@")[0]),
-                "picture": unverified_claims.get("picture"),
-                "email_verified": unverified_claims.get("email_verified", False),
-            }
+    @classmethod
+    async def verify_google_token(cls, id_token: str) -> Optional[dict]:
+        """Verify a Firebase ID token and return the user's details, or None if it isn't valid.
+
+        Checks Google's signature, expiry, and that it was issued for our Firebase project
+        (https://firebase.google.com/docs/auth/admin/verify-id-tokens), and that it is a
+        Google sign-in with a verified email, because accounts are matched by email.
+        Raises SigningKeysUnavailable if Google's keys can't be fetched."""
+        project_id = settings.firebase_project_id
+        try:
+            header = jwt.get_unverified_header(id_token)
+            kid = header.get("kid")
+            if header.get("alg") != "RS256" or not isinstance(kid, str):
+                return None
+            cert = await cls._get_cert(kid)
+            if not cert:
+                return None
+            claims = jwt.decode(
+                id_token,
+                cert,
+                algorithms=["RS256"],
+                audience=project_id,
+                issuer=f"https://securetoken.google.com/{project_id}",
+                options={"require_exp": True, "require_iat": True, "require_aud": True,
+                         "require_iss": True, "require_sub": True, "leeway": CLOCK_SKEW_SECONDS},
+            )
         except JWTError as e:
-            print(f"[AUTH] JWT decode error: {e}")
+            logger.warning("Rejected sign-in token: %s", e)
             return None
-        except Exception as e:
-            print(f"[AUTH] Token verification error: {e}")
+
+        email = claims.get("email")
+        provider = (claims.get("firebase") or {}).get("sign_in_provider")
+        latest = time.time() + CLOCK_SKEW_SECONDS
+        if (not claims["sub"] or claims["iat"] > latest or claims.get("auth_time", 0) > latest
+                or not email or claims.get("email_verified") is not True or provider != "google.com"):
+            logger.warning("Rejected sign-in token: claims not acceptable")
             return None
+
+        return {
+            "sub": claims["sub"],
+            "email": email,
+            "name": claims.get("name") or email.split("@")[0],
+            "picture": claims.get("picture"),
+        }
 
     @staticmethod
     def get_user_by_email(db: Session, email: str) -> Optional[User]:
