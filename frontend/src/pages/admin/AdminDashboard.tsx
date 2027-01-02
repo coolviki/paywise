@@ -1,6 +1,6 @@
 import React from 'react';
 import { Routes, Route, NavLink, Navigate } from 'react-router-dom';
-import { Shield, Tags, CreditCard, Bot, Clock, Wallet, Calendar, Sofa } from 'lucide-react';
+import { Shield, Tags, CreditCard, Bot, Clock, Wallet, Calendar, Sofa, Users } from 'lucide-react';
 import { BrandsTab } from './BrandsTab';
 import { BenefitsTab } from './BenefitsTab';
 import { CardsTab } from './CardsTab';
@@ -8,6 +8,7 @@ import { ScraperTab } from './ScraperTab';
 import { PendingTab } from './PendingTab';
 import { CampaignsTab } from './CampaignsTab';
 import { LoungeTab } from './LoungeTab';
+import { UsersTab } from './UsersTab';
 
 const tabs = [
   { id: 'cards', label: 'Cards', icon: CreditCard, path: '/admin/cards' },
@@ -17,6 +18,7 @@ const tabs = [
   { id: 'lounges', label: 'Lounges', icon: Sofa, path: '/admin/lounges' },
   { id: 'scraper', label: 'Scraper', icon: Bot, path: '/admin/scraper' },
   { id: 'pending', label: 'Pending', icon: Clock, path: '/admin/pending' },
+  { id: 'users', label: 'Users', icon: Users, path: '/admin/users' },
 ];
 
 export function AdminDashboard() {
@@ -45,7 +47,7 @@ export function AdminDashboard() {
       {/* Tabs */}
       <div className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <nav className="flex space-x-8" aria-label="Tabs">
+          <nav className="flex space-x-8 overflow-x-auto" aria-label="Tabs">
             {tabs.map((tab) => (
               <NavLink
                 key={tab.id}
@@ -77,6 +79,7 @@ export function AdminDashboard() {
           <Route path="/lounges" element={<LoungeTab />} />
           <Route path="/scraper" element={<ScraperTab />} />
           <Route path="/pending" element={<PendingTab />} />
+          <Route path="/users" element={<UsersTab />} />
         </Routes>
       </main>
     </div>

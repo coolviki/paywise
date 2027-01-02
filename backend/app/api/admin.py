@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, status, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from uuid import UUID
@@ -20,10 +20,26 @@ from ..schemas.admin import (
     PendingCardResponse, PendingCardUpdate, PendingCardCreate,
     CampaignCreate, CampaignUpdate, CampaignResponse,
     PendingCampaignCreate, PendingCampaignUpdate, PendingCampaignResponse,
+    ActiveUsersResponse,
 )
+from ..services.admin_users import list_active_users
 from ..services.scraper import ScraperService
 
 router = APIRouter()
+
+
+# ============================================
+# ACTIVE USERS
+# ============================================
+
+@router.get("/users/active", response_model=ActiveUsersResponse)
+async def get_active_users(
+    days: int = Query(30, ge=1, le=365),
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Users active in the last `days` days, with masked emails and their saved cards."""
+    return list_active_users(db, days)
 
 
 # ============================================

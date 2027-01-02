@@ -1,5 +1,5 @@
 import api from './api';
-import { Brand, BrandListItem, EcosystemBenefit, CardSimple, CardFull, BankSimple, PendingChange, ScraperStatus, PendingBrand, PendingCard, Campaign, PendingCampaign, DuplicateCardsResponse } from '../types';
+import { Brand, BrandListItem, EcosystemBenefit, CardSimple, CardFull, BankSimple, PendingChange, ScraperStatus, PendingBrand, PendingCard, Campaign, PendingCampaign, DuplicateCardsResponse, ActiveUsersResponse } from '../types';
 
 // Brands
 export const getBrands = async (): Promise<BrandListItem[]> => {
@@ -399,5 +399,11 @@ export const autoDedupeCards = async (): Promise<{
   cards_merged: number;
 }> => {
   const response = await api.post('/admin/cards/auto-dedupe');
+  return response.data;
+};
+
+// Active users
+export const getActiveUsers = async (days: number): Promise<ActiveUsersResponse> => {
+  const response = await api.get('/admin/users/active', { params: { days } });
   return response.data;
 };

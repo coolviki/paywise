@@ -374,3 +374,31 @@ class PendingCampaignResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# ============================================
+# Active Users Schemas
+# ============================================
+
+class ActiveUserCard(BaseModel):
+    name: Optional[str] = None
+    bank: Optional[str] = None
+    type: str  # 'credit_card', 'debit_card', 'upi', 'wallet'
+
+
+class ActiveUser(BaseModel):
+    id: UUID
+    name: Optional[str] = None
+    email_masked: str  # the full address is never sent
+    is_admin: bool
+    joined_at: Optional[datetime] = None
+    last_login: Optional[datetime] = None
+    connector_last_used: Optional[datetime] = None
+    last_active: datetime
+    cards: List[ActiveUserCard]
+
+
+class ActiveUsersResponse(BaseModel):
+    days: int
+    total_users: int
+    users: List[ActiveUser]
