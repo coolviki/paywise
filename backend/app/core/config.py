@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from typing import Optional
 import yaml
@@ -22,7 +23,8 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
 
     # Firebase
-    firebase_project_id: Optional[str] = None
+    # Sign-in tokens must be issued for this project. Not a secret: it's in the web app.
+    firebase_project_id: str = "paywise-f5617"
     firebase_private_key_id: Optional[str] = None
     firebase_private_key: Optional[str] = None
     firebase_client_email: Optional[str] = None
@@ -44,6 +46,12 @@ class Settings(BaseSettings):
 
     # Redis
     redis_url: str = "redis://localhost:6379"
+
+    @field_validator("firebase_project_id", mode="after")
+    @classmethod
+    def _clean_project_id(cls, value: str) -> str:
+        # An empty variable must not turn into "accept tokens for no project"
+        return value.strip().strip("\"'") or "paywise-f5617"
 
     class Config:
         env_file = ".env"
