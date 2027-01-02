@@ -602,3 +602,28 @@ export interface AirportLounges {
   your_cards: number;
   my_cards: SavedCard[];
 }
+
+// Admin: active users (emails arrive already masked)
+export interface ActiveUserCard {
+  name: string | null;
+  bank: string | null;
+  type: string;
+}
+
+export interface ActiveUser {
+  id: string;
+  name: string | null;
+  email_masked: string;
+  is_admin: boolean;
+  joined_at: string | null;
+  last_login: string | null;
+  connector_last_used: string | null;
+  last_active: string;
+  cards: ActiveUserCard[];
+}
+
+export interface ActiveUsersResponse {
+  days: number;
+  total_users: number;
+  users: ActiveUser[];
+}

@@ -301,6 +301,9 @@ GET  /api/restaurant-offers/test    # Debug endpoint
 ### Admin
 
 ```
+# Active users (signed in or used the Claude connector; emails masked on the server)
+GET  /admin/users/active?days=30
+
 # Scraper
 POST /admin/scraper/run
 GET  /admin/scraper/status
