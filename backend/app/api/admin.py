@@ -34,11 +34,11 @@ router = APIRouter()
 
 @router.get("/users/active", response_model=ActiveUsersResponse)
 async def get_active_users(
-    days: int = Query(30, ge=1, le=365),
+    days: int = Query(30, ge=0, le=365, description="0 = all users"),
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
-    """Users active in the last `days` days, with masked emails and their saved cards."""
+    """Users active in the last `days` days (0 = all users), with masked emails and their saved cards."""
     return list_active_users(db, days)
 
 

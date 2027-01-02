@@ -618,7 +618,7 @@ export interface ActiveUser {
   joined_at: string | null;
   last_login: string | null;
   connector_last_used: string | null;
-  last_active: string;
+  last_active: string | null;
   cards: ActiveUserCard[];
 }
 

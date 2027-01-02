@@ -59,3 +59,17 @@ def test_lists_active_users_with_cards_and_masked_emails(client, db, lounge):
 
     wider = client.get(URL, params={"days": 90}, headers=jwt_headers(lounge["admin"])).json()
     assert len(wider["users"]) == 3
+
+
+def test_periods_and_all_users(client, db, lounge):
+    now = datetime.utcnow()
+    for key, days in (("vikram", 45), ("priya", 200)):
+        lounge[key].last_login = now - timedelta(days=days)
+    db.commit()  # the admin has no recorded activity at all
+    get = lambda days: client.get(URL, params={"days": days}, headers=jwt_headers(lounge["admin"]))  # noqa: E731
+    counts = {d: len(get(d).json()["users"]) for d in (30, 60, 90, 0)}
+    assert counts == {30: 0, 60: 1, 90: 1, 0: 3}
+    everyone = get(0).json()["users"]
+    assert [u["email_masked"][:2] for u in everyone] == ["vi", "pr", "ad"]
+    assert everyone[-1]["last_active"] is None
+    assert get(-1).status_code == 422

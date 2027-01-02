@@ -3,7 +3,8 @@ import { Card } from '../../components/common/Card';
 import { ActiveUserCard, ActiveUsersResponse } from '../../types';
 import * as adminService from '../../services/adminService';
 
-const PERIODS = [7, 30, 90];
+const ALL = 0; // the API's value for "every user"
+const PERIODS = [7, 30, 60, 90, ALL];
 
 const TYPE_LABELS: Record<string, string> = {
   credit_card: 'credit',
@@ -48,20 +49,21 @@ export function UsersTab() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Active users</h2>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">{days === ALL ? 'All users' : 'Active users'}</h2>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            {data ? `${data.users.length} of ${data.total_users} users. ` : ''}
-            Signed in or used the Claude connector in the last {days} days.
+            {days === ALL
+              ? data && `${data.total_users} ${data.total_users === 1 ? 'user' : 'users'}, most recently active first.`
+              : `${data ? `${data.users.length} of ${data.total_users} users. ` : ''}Signed in or used the Claude connector in the last ${days} days.`}
           </p>
         </div>
         <select
-          aria-label="Active in the last"
+          aria-label="Show users active in"
           value={days}
           onChange={(e) => setDays(Number(e.target.value))}
           className="h-10 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 text-sm text-gray-900 dark:text-white"
         >
           {PERIODS.map((d) => (
-            <option key={d} value={d}>Last {d} days</option>
+            <option key={d} value={d}>{d === ALL ? 'All' : `Last ${d} days`}</option>
           ))}
         </select>
       </div>
@@ -69,7 +71,7 @@ export function UsersTab() {
       {error && <p className="text-sm text-red-600 dark:text-red-400">Couldn't load users. Try again.</p>}
       {!data && !error && <p className="text-sm text-gray-500 dark:text-gray-400">Loading…</p>}
       {data && data.users.length === 0 && (
-        <p className="text-sm text-gray-500 dark:text-gray-400">No active users in this period.</p>
+        <p className="text-sm text-gray-500 dark:text-gray-400">{days === ALL ? 'No users yet.' : 'No active users in this period.'}</p>
       )}
 
       {data && data.users.length > 0 && (
