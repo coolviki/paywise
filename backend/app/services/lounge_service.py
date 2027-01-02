@@ -13,7 +13,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session, joinedload
 
-from ..models.lounge import Airport, CardLoungeRule, Lounge, LoungeAcceptance, LoungeVisit
+from ..models.lounge import Airport, CardLoungeRule, Lounge, LoungeAcceptance, LoungeReport, LoungeVisit
 from .recommendation_service import load_user_payment_methods
 
 ELIGIBLE = "eligible"
@@ -355,11 +355,13 @@ def _accepting(lounge: Lounge, item: dict, on: date) -> Optional[LoungeAcceptanc
 VISIT_LABELS = {"let_in_free": "Let in free", "refused": "Refused", "charged": "Charged"}
 
 
-def _visit_dict(visit: Optional[LoungeVisit]) -> Optional[dict]:
+def _visit_dict(visit) -> Optional[dict]:
+    """A shared LoungeVisit, or the user's own LoungeReport."""
     if visit is None:
         return None
+    source = "your report" if isinstance(visit, LoungeReport) else "a PayWise visit"
     return {"outcome": visit.outcome, "visited_on": visit.visited_on.isoformat(), "notes": visit.notes,
-            "text": f"{VISIT_LABELS[visit.outcome]} on {_fmt(visit.visited_on)} (a PayWise visit)"}
+            "text": f"{VISIT_LABELS[visit.outcome]} on {_fmt(visit.visited_on)} ({source})"}
 
 
 def latest_visits(db: Session, lounge_ids: Iterable, card_ids: Iterable) -> Dict[tuple, LoungeVisit]:
@@ -374,10 +376,24 @@ def latest_visits(db: Session, lounge_ids: Iterable, card_ids: Iterable) -> Dict
     return {(v.lounge_id, v.card_id): v for v in visits}  # later rows win
 
 
-def _card_at_lounge(card: dict, lounge: Lounge, on: date, visit: Optional[LoungeVisit] = None) -> Optional[dict]:
+def _with_own_reports(db: Session, user_id: UUID, lounge_ids: Iterable, visits: Dict[tuple, LoungeVisit]) -> dict:
+    """The user's own reports count for them straight away, reviewed or not, unless there is
+    a shared visit from a later day."""
+    merged = dict(visits)
+    own = (db.query(LoungeReport)
+           .filter(LoungeReport.user_id == user_id, LoungeReport.lounge_id.in_(list(lounge_ids)))
+           .order_by(LoungeReport.visited_on, LoungeReport.created_at))
+    for report in own:
+        key = (report.lounge_id, report.card_id)
+        if key not in merged or report.visited_on >= merged[key].visited_on:
+            merged[key] = report
+    return merged
+
+
+def _card_at_lounge(card: dict, lounge: Lounge, on: date, visit=None) -> Optional[dict]:
     """How one of the user's cards fares at one lounge, or None if it has no access there.
 
-    The latest PayWise visit with this card beats the official lists: let in free ->
+    The latest visit with this card (shared, or the user's own report) beats the official lists: let in free ->
     confirmed, refused or charged -> not confirmed. A card whose rule says it has no
     access stays hidden; an admin fixes the rule."""
     base = {"card_id": card["card_id"], "card_name": card["card_name"], "bank": card["bank"],
@@ -448,6 +464,7 @@ def airport_lounges_for_user(db: Session, user_id: UUID, iata: str, side: Option
 
     status = lounge_status_for_user(db, user_id, today=today, travel_date=travel)
     visits = latest_visits(db, [l.id for l in shown], [UUID(c["card_id"]) for c in status["cards"]])
+    visits = _with_own_reports(db, user_id, [l.id for l in shown], visits)
     results = []
     for lounge in shown:
         entries = [e for e in (_card_at_lounge(c, lounge, travel, visits.get((lounge.id, UUID(c["card_id"]))))

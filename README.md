@@ -94,7 +94,7 @@ alembic upgrade head
 - `JWT_SECRET` - Secret key for JWT tokens
 - `GOOGLE_PLACES_API_KEY` - Google Places API key
 - `ANTHROPIC_API_KEY` - Anthropic API key for Claude
-- `FIREBASE_*` - Firebase service account credentials
+- `FIREBASE_PROJECT_ID` - Firebase project that sign-in tokens must be issued for (defaults to PayWise's)
 
 #### Frontend (.env)
 - `VITE_API_URL` - Backend API URL

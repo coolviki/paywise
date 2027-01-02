@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from ..core.database import get_db
 from ..schemas.user import TokenResponse, GoogleAuthRequest
-from ..services.auth_service import AuthService
+from ..services.auth_service import AuthService, SigningKeysUnavailable
 
 router = APIRouter()
 
@@ -13,7 +13,13 @@ async def google_auth(
     db: Session = Depends(get_db),
 ):
     """Authenticate with Google ID token."""
-    result = await AuthService.authenticate_google(db, request.id_token)
+    try:
+        result = await AuthService.authenticate_google(db, request.id_token)
+    except SigningKeysUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Sign-in is temporarily unavailable. Please try again.",
+        )
 
     if not result:
         raise HTTPException(

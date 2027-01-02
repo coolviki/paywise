@@ -566,6 +566,30 @@ export interface AirportLounge {
   cards: CardAtLounge[];
   counts: Record<LoungeMatch, number>;
   cards_without_access: number;
+  my_reports: LoungeReport[];
+}
+
+export interface SavedCard {
+  card_id: string;
+  card_name: string;
+}
+
+// The user's own "Did your card work here?" report
+export interface LoungeReport {
+  id: string;
+  card_id: string;
+  card_name: string;
+  outcome: LoungeVisitOutcome;
+  outcome_label: string;
+  visited_on: string;
+  notes: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+}
+
+export interface PendingLoungeReport extends LoungeReport {
+  revision: number;
+  lounge: DirectoryLounge;
+  airport: { iata: string; city: string };
 }
 
 export interface AirportLounges {
@@ -576,6 +600,7 @@ export interface AirportLounges {
   travel_date: string;
   lounges: AirportLounge[];
   your_cards: number;
+  my_cards: SavedCard[];
 }
 
 // Admin: active users (emails arrive already masked)

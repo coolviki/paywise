@@ -247,6 +247,14 @@ Full design (phases 1–5, data model, refresh policy): `docs/design/lounge-acce
   whose rule says no access stays hidden (the form says to fix the rule). Admins can add a
   lounge missing from the directory; the startup seed never touches visits or added lounges
 
+- **User reports** (`LoungeReport`, `services/lounge_reports.py`, `components/LoungeReports.tsx`,
+  reviewed in Admin → Lounges → Airport visits): "Did your card work here?" on the airport page.
+  The reporter's own answers use it at once; everyone else only after approval, which creates a
+  `LoungeVisit` with no link to the reporter and the note as the admin edited it. Editing an
+  approved report unshares it until re-approved; deleting it deletes the shared visit.
+  10 reports/edits per user per day (`LoungeReportUsage`). API responses, including admin ones,
+  never include who reported
+
 **Rules of the road:**
 - Rules are shared by every holder of a card; user input never changes them.
 - When a bank changes a benefit, *supersede* the rule (keeps history, old version ends on the
@@ -266,6 +274,10 @@ GET  /api/lounge/my-cards?travel_date=YYYY-MM-DD
 GET  /api/lounge/airports/nearby?lat=&lng=   # not stored; at_airport within 3 km
 GET  /api/lounge/airports/search?q=
 GET  /api/lounge/airports/{iata}?side=domestic|international&terminal=&travel_date=
+POST /api/lounge/reports                  # "Did your card work here?"
+PUT|DELETE /api/lounge/reports/{id}        # own report only
+GET  /api/admin/lounge/reports            # waiting for review, reporter not shown
+POST /api/admin/lounge/reports/{id}/approve|reject
 GET  /api/admin/lounge/coverage            # cards ranked by holders, rule state
 GET|POST /api/admin/lounge/rules           # list / create
 PUT  /api/admin/lounge/rules/{id}          # fix a mistake
