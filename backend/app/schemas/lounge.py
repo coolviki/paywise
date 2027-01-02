@@ -135,3 +135,24 @@ class LoungeVisitCreate(BaseModel):
     outcome: VisitOutcome
     visited_on: date
     notes: Optional[str] = Field(default=None, max_length=1000)
+
+
+# ------------------------------------------------------------- user reports
+
+class LoungeReportUpdate(BaseModel):
+    card_id: UUID
+    outcome: VisitOutcome
+    visited_on: date
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class LoungeReportCreate(LoungeReportUpdate):
+    lounge_id: UUID
+
+
+class LoungeReportReject(BaseModel):
+    revision: int
+
+
+class LoungeReportApprove(LoungeReportReject):
+    notes: Optional[str] = Field(default=None, max_length=500)  # the note others will see
