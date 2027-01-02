@@ -56,7 +56,12 @@ app.add_middleware(
 @app.get("/health")
 async def health_check():
     """Health check endpoint."""
-    return {"status": "healthy", "version": settings.app_version}
+    return {
+        "status": "healthy",
+        "version": settings.app_version,
+        # Public (it's in the web app). If it differs from the web app's, nobody can sign in.
+        "sign_in_project": settings.firebase_project_id,
+    }
 
 
 @app.get("/")
