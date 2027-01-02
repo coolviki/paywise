@@ -34,12 +34,16 @@ function openButton(data, bridge) {
 function cardRow(e, i) {
   const s = STATUS[e.status] || STATUS.unknown;
   const confirmed = e.match === "confirmed";
-  const tag = confirmed ? chip(s.label, s.cls) : chip(e.match === "unknown" ? "Check" : "Not confirmed here", "");
+  const gotIn = confirmed && e.status === "unknown"; // confirmed by a PayWise visit only
+  const tag = gotIn ? chip("Got in", STATUS.eligible.cls)
+    : confirmed ? chip(s.label, s.cls) : chip(e.match === "unknown" ? "Check" : "Not confirmed here", "");
+  const visit = e.last_visit && e.last_visit.text !== e.headline ? e.last_visit.text : "";
+  const meta = [e.headline, visit].filter(Boolean).join(" · ");
   return h(
     "div",
     { class: `row${i === 0 && confirmed && e.status === "eligible" ? " top" : ""}` },
     h("span", { class: "rank" }, String(i + 1)),
-    h("div", { style: "min-width:0" }, h("div", { class: "cname" }, e.card_name), h("div", { class: "cmeta" }, e.headline || "")),
+    h("div", { style: "min-width:0" }, h("div", { class: "cname" }, e.card_name), h("div", { class: "cmeta" }, meta)),
     h("div", { class: "rate" }, tag),
   );
 }

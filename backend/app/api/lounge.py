@@ -1,4 +1,6 @@
-"""Lounge access: the signed-in user's cards, plus admin curation of the shared rules."""
+"""Lounge access: the signed-in user's cards, plus admin curation of the shared rules
+and the airport directory (including visits admins report from the airport)."""
+import re
 from datetime import date, datetime, timedelta
 from typing import List, Optional
 from uuid import UUID
@@ -10,18 +12,22 @@ from sqlalchemy.orm import Session, joinedload
 from ..core.database import get_db
 from ..core.security import get_current_admin, get_current_user
 from ..models.card import Card, PaymentMethod
-from ..models.lounge import CardLoungeRule, LoungeProgram
+from ..models.lounge import Airport, CardLoungeRule, Lounge, LoungeProgram, LoungeVisit
 from ..models.user import User
 from ..schemas.lounge import (
     LoungeCoverageItem,
+    LoungeCreate,
     LoungeProgramBase,
     LoungeProgramResponse,
     LoungeRuleCreate,
     LoungeRuleFields,
     LoungeRuleResponse,
     LoungeRuleSupersede,
+    LoungeVisitCreate,
 )
 from ..services.lounge_service import (
+    SIDE_SCOPES,
+    VISIT_LABELS,
     airport_lounges_for_user,
     evaluate_card,
     in_force,
@@ -307,3 +313,113 @@ async def preview_card(
     rules = (db.query(CardLoungeRule).options(joinedload(CardLoungeRule.program))
              .filter(CardLoungeRule.card_id == card_id, CardLoungeRule.status != "retired").all())
     return evaluate_card(card, rules, date.today(), travel_date)
+
+
+# ------------------------------------------------------- directory and visits
+
+def _lounge_dict(lounge: Lounge) -> dict:
+    return {"id": str(lounge.id), "key": lounge.key, "terminal": lounge.terminal, "side": lounge.side,
+            "name": lounge.name, "operator": lounge.operator, "status": lounge.status}
+
+
+@admin_router.get("/airports")
+async def admin_airports(db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    """Every airport with its lounges, for the visit form."""
+    airports = db.query(Airport).options(joinedload(Airport.lounges)).order_by(Airport.city).all()
+    return [{"iata": a.iata, "name": a.name, "city": a.city,
+             "lounges": sorted((_lounge_dict(l) for l in a.lounges if l.status == "active"),
+                               key=lambda l: (l["side"], l["terminal"], l["name"]))}
+            for a in airports]
+
+
+@admin_router.post("/lounges", status_code=status.HTTP_201_CREATED)
+async def add_lounge(body: LoungeCreate, db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    """Add a lounge the directory is missing. No card is confirmed there until a visit
+    (or an official list) says so."""
+    airport = db.query(Airport).filter(Airport.iata == body.iata.upper()).first()
+    if not airport:
+        raise HTTPException(status_code=404, detail="Unknown airport")
+    terminal = body.terminal.strip()
+    terminal = f"T{terminal}" if terminal.isdigit() else terminal.upper() if re.fullmatch(r"t\d+\w?", terminal, re.I) else terminal
+    slug = re.sub(r"[^a-z0-9]+", "-", body.name.lower()).strip("-")
+    key = f"{airport.iata}-{terminal}-{'D' if body.side == 'domestic' else 'I'}-{slug}"[:80]
+    if db.query(Lounge).filter(Lounge.key == key).first():
+        raise HTTPException(status_code=409, detail="That lounge is already in the directory")
+    lounge = Lounge(key=key, airport_id=airport.id, terminal=terminal, side=body.side,
+                    name=body.name.strip(), operator=(body.operator or "").strip() or None)
+    db.add(lounge)
+    db.commit()
+    db.refresh(lounge)
+    return _lounge_dict(lounge)
+
+
+def _visit_out(v: LoungeVisit) -> dict:
+    lounge = v.lounge
+    return {
+        "id": str(v.id), "outcome": v.outcome, "outcome_label": VISIT_LABELS[v.outcome],
+        "visited_on": v.visited_on.isoformat(), "notes": v.notes,
+        "created_at": v.created_at.isoformat() if v.created_at else None,
+        "card_id": str(v.card_id), "card_name": v.card.name if v.card else None,
+        "lounge": _lounge_dict(lounge),
+        "airport": {"iata": lounge.airport.iata, "city": lounge.airport.city},
+    }
+
+
+def _rule_hint(db: Session, card: Card, lounge: Lounge, outcome: str) -> Optional[str]:
+    """What the visit says about the card's shared rule, if anything needs an admin."""
+    rules = (db.query(CardLoungeRule).options(joinedload(CardLoungeRule.program))
+             .filter(CardLoungeRule.card_id == card.id, CardLoungeRule.status != "retired").all())
+    result = evaluate_card(card, rules, date.today())
+    if not result["checked"]:
+        return ("PayWise hasn't checked this card's lounge rules yet. Add one under Card rules so "
+                "holders also see how many visits they get and any spend condition.")
+    item = next((a for a in result["access"] if a["scope"] == SIDE_SCOPES[lounge.side]), None)
+    if outcome == "let_in_free" and (item is None or item["status"] == "not_offered"):
+        return (f"PayWise's rule says this card has no {lounge.side} lounge access, so holders won't see "
+                "this lounge. If that changed, use \"Bank changed it…\" on the card's rule.")
+    if outcome != "let_in_free" and item is not None and item["status"] in ("eligible", "conditional"):
+        return ("If the desk said the card's benefit changed (fewer visits, a new spend condition), "
+                "use \"Bank changed it…\" on the card's rule so every holder sees it.")
+    return None
+
+
+@admin_router.get("/visits")
+async def list_visits(
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    visits = (db.query(LoungeVisit)
+              .options(joinedload(LoungeVisit.lounge).joinedload(Lounge.airport), joinedload(LoungeVisit.card))
+              .order_by(LoungeVisit.visited_on.desc(), LoungeVisit.created_at.desc())
+              .limit(limit).all())
+    return [_visit_out(v) for v in visits]
+
+
+@admin_router.post("/visits", status_code=status.HTTP_201_CREATED)
+async def add_visit(body: LoungeVisitCreate, db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    """Record what happened at a lounge with a card. The latest visit decides whether the
+    card shows as confirmed there for every holder."""
+    lounge = db.query(Lounge).options(joinedload(Lounge.airport)).filter(Lounge.id == body.lounge_id).first()
+    if not lounge:
+        raise HTTPException(status_code=404, detail="Lounge not found")
+    card = db.query(Card).options(joinedload(Card.bank)).filter(Card.id == body.card_id).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Card not found")
+    if body.visited_on > date.today():
+        raise HTTPException(status_code=422, detail="The visit date can't be in the future")
+    visit = LoungeVisit(lounge_id=lounge.id, card_id=card.id, outcome=body.outcome, visited_on=body.visited_on,
+                        notes=(body.notes or "").strip() or None, reported_by=admin.id)
+    db.add(visit)
+    db.commit()
+    db.refresh(visit)
+    return {**_visit_out(visit), "rule_hint": _rule_hint(db, card, lounge, body.outcome)}
+
+
+@admin_router.delete("/visits/{visit_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_visit(visit_id: UUID, db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    visit = db.get(LoungeVisit, visit_id)
+    if not visit:
+        raise HTTPException(status_code=404, detail="Visit not found")
+    db.delete(visit)
+    db.commit()

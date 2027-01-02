@@ -7,10 +7,13 @@ import { AirportLounge, AirportLounges as AirportLoungesData, CardAtLounge } fro
 
 function CardLine({ entry, rank, showSteps }: { entry: CardAtLounge; rank: number; showSteps: boolean }) {
   const confirmed = entry.match === 'confirmed';
+  const visit = entry.last_visit;
+  const turnedAway = visit && visit.outcome !== 'let_in_free';
+  const green = 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300';
   const chip = confirmed
-    ? entry.status === 'eligible'
-      ? { text: 'Free', cls: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300', Icon: Check }
-      : { text: 'Spend-based', cls: 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200', Icon: Lock }
+    ? entry.status === 'conditional'
+      ? { text: 'Spend-based', cls: 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200', Icon: Lock }
+      : { text: entry.status === 'eligible' ? 'Free' : 'Got in', cls: green, Icon: Check }
     : { text: entry.match === 'unknown' ? 'Check' : 'Not confirmed here', cls: 'bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-200', Icon: HelpCircle };
 
   return (
@@ -28,9 +31,15 @@ function CardLine({ entry, rank, showSteps }: { entry: CardAtLounge; rank: numbe
             </span>
           </div>
           <p className="text-sm text-gray-700 dark:text-gray-300">{entry.headline}</p>
-          {entry.match === 'not_confirmed' && (
+          {entry.match === 'not_confirmed' && !turnedAway && (
             <p className="text-xs text-gray-500 dark:text-gray-400">
               This card has lounge access, but this lounge isn't on its list. Ask at the desk.
+            </p>
+          )}
+          {visit && (
+            <p className={`text-xs ${turnedAway ? 'text-red-700 dark:text-red-300' : 'text-green-700 dark:text-green-300'}`}>
+              {visit.text}{visit.notes ? `: ${visit.notes}` : ''}
+              {turnedAway && '. Ask at the desk, or try another lounge.'}
             </p>
           )}
         </div>
@@ -56,7 +65,7 @@ function LoungeCard({ lounge }: { lounge: AirportLounge }) {
   const confirmed = lounge.cards.filter((c) => c.match === 'confirmed');
   const free = confirmed.filter((c) => c.status === 'eligible').length;
   const summary = confirmed.length
-    ? `${confirmed.length} of your cards ${confirmed.length === 1 ? 'is' : 'are'} on this lounge's list${free ? ` (${free} free now)` : ''}`
+    ? `${confirmed.length} of your cards ${confirmed.length === 1 ? 'is' : 'are'} confirmed here${free ? ` (${free} free now)` : ''}`
     : lounge.cards.length
       ? "None of your cards are on this lounge's list"
       : 'None of your cards get you in here';
@@ -140,7 +149,7 @@ export function AirportLounges() {
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pb-20">
       <div className="sticky top-0 bg-white dark:bg-gray-800 border-b border-gray-100 dark:border-gray-700 z-10">
         <div className="flex items-center gap-3 p-4">
-          <button onClick={() => navigate('/lounge')} aria-label="Back" className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
+          <button onClick={() => navigate('/lounge')} aria-label="Back to lounge access" className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
             <ArrowLeft className="w-5 h-5" />
           </button>
           <h1 className="text-lg font-semibold text-gray-900 dark:text-white">Airport lounges</h1>

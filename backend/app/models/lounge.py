@@ -138,6 +138,7 @@ class Lounge(Base):
 
     airport = relationship("Airport", back_populates="lounges")
     acceptances = relationship("LoungeAcceptance", back_populates="lounge", cascade="all, delete-orphan")
+    visits = relationship("LoungeVisit", back_populates="lounge", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<Lounge {self.key}>"
@@ -164,3 +165,29 @@ class LoungeAcceptance(Base):
 
     lounge = relationship("Lounge", back_populates="acceptances")
     program = relationship("LoungeProgram")
+
+
+VISIT_OUTCOMES = ("let_in_free", "refused", "charged")
+
+
+class LoungeVisit(Base):
+    """What happened when someone from PayWise used a card at a lounge. The latest visit
+    for a card and lounge beats the official lists: let in free -> confirmed there,
+    refused or charged -> not confirmed there. Recorded by admins; the startup seed
+    never touches these."""
+    __tablename__ = "lounge_visits"
+
+    id = Column(UUID, primary_key=True, default=uuid.uuid4)
+    lounge_id = Column(UUID, ForeignKey("lounges.id", ondelete="CASCADE"), nullable=False, index=True)
+    card_id = Column(UUID, ForeignKey("cards.id", ondelete="CASCADE"), nullable=False, index=True)
+    outcome = Column(String(20), nullable=False)
+    visited_on = Column(Date, nullable=False)
+    notes = Column(Text, nullable=True)
+    reported_by = Column(UUID, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    lounge = relationship("Lounge", back_populates="visits")
+    card = relationship("Card")
+
+    def __repr__(self):
+        return f"<LoungeVisit {self.lounge_id} {self.card_id} {self.outcome}>"

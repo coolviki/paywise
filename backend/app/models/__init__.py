@@ -5,7 +5,7 @@ from .offer import Offer, OfferFetchLog, RecommendationLog, LLMPrompt, Configura
 from .pending import PendingEcosystemChange, PendingBrandChange, PendingCardChange
 from .campaign import Campaign, PendingCampaign
 from .mcp_key import McpApiKey
-from .lounge import LoungeProgram, CardLoungeRule, Airport, Lounge, LoungeAcceptance
+from .lounge import LoungeProgram, CardLoungeRule, Airport, Lounge, LoungeAcceptance, LoungeVisit
 from .scraper_log import ScraperRun, ScraperPageResult, ScraperPageSnapshot
 
 __all__ = [
@@ -35,6 +35,7 @@ __all__ = [
     "Airport",
     "Lounge",
     "LoungeAcceptance",
+    "LoungeVisit",
     "ScraperRun",
     "ScraperPageResult",
     "ScraperPageSnapshot",

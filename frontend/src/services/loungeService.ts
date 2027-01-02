@@ -2,11 +2,15 @@ import api from './api';
 import {
   AirportLounges,
   AirportSummary,
+  DirectoryAirport,
+  DirectoryLounge,
   LoungeCardResult,
   LoungeCoverageItem,
   LoungeMyCards,
   LoungeProgram,
   LoungeRule,
+  LoungeVisit,
+  LoungeVisitOutcome,
 } from '../types';
 
 export type LoungeRuleInput = Omit<
@@ -93,5 +97,31 @@ export const loungeService = {
   async preview(cardId: string): Promise<LoungeCardResult> {
     const res = await api.get<LoungeCardResult>(`/admin/lounge/cards/${cardId}/preview`);
     return res.data;
+  },
+
+  async directory(): Promise<DirectoryAirport[]> {
+    const res = await api.get<DirectoryAirport[]>('/admin/lounge/airports');
+    return res.data;
+  },
+
+  async addLounge(lounge: { iata: string; terminal: string; side: string; name: string; operator?: string }): Promise<DirectoryLounge> {
+    const res = await api.post<DirectoryLounge>('/admin/lounge/lounges', lounge);
+    return res.data;
+  },
+
+  async visits(): Promise<LoungeVisit[]> {
+    const res = await api.get<LoungeVisit[]>('/admin/lounge/visits');
+    return res.data;
+  },
+
+  async addVisit(visit: {
+    lounge_id: string; card_id: string; outcome: LoungeVisitOutcome; visited_on: string; notes?: string;
+  }): Promise<LoungeVisit> {
+    const res = await api.post<LoungeVisit>('/admin/lounge/visits', visit);
+    return res.data;
+  },
+
+  async deleteVisit(visitId: string): Promise<void> {
+    await api.delete(`/admin/lounge/visits/${visitId}`);
   },
 };

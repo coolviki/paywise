@@ -216,8 +216,8 @@ export function LoungeAccess() {
       <div className="sticky top-0 bg-white dark:bg-gray-800 border-b border-gray-100 dark:border-gray-700 z-10">
         <div className="flex items-center gap-3 p-4">
           <button
-            onClick={() => navigate(-1)}
-            aria-label="Back"
+            onClick={() => navigate('/')}
+            aria-label="Back to home"
             className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg"
           >
             <ArrowLeft className="w-5 h-5" />

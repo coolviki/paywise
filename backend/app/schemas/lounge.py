@@ -112,3 +112,26 @@ class LoungeCoverageItem(BaseModel):
     rules: int
     state: Literal["checked", "needs_check", "conflicting", "review_overdue", "not_checked"]
     review_due: Optional[date] = None
+
+
+# ------------------------------------------------------------ airport visits
+
+Side = Literal["domestic", "international"]
+VisitOutcome = Literal["let_in_free", "refused", "charged"]
+
+
+class LoungeCreate(BaseModel):
+    """A lounge missing from the directory, added after seeing it at the airport."""
+    iata: str = Field(min_length=3, max_length=3)
+    terminal: str = Field(min_length=1, max_length=20)
+    side: Side
+    name: str = Field(min_length=2, max_length=120)
+    operator: Optional[str] = Field(default=None, max_length=80)
+
+
+class LoungeVisitCreate(BaseModel):
+    lounge_id: UUID
+    card_id: UUID
+    outcome: VisitOutcome
+    visited_on: date
+    notes: Optional[str] = Field(default=None, max_length=1000)

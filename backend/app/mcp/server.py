@@ -94,8 +94,9 @@ For AIRPORT LOUNGE questions ("which card gets me into a lounge?"), call get_lou
 (pass travel_date if they are flying on another day). If they name an airport, pass `airport`
 (and `terminal` / `international` if known) to get the lounges there with their cards ranked;
 use find_airport first if the airport is ambiguous (e.g. "Goa" has two). At a lounge, only
-`match: confirmed` cards are on that lounge's official list; call `not_confirmed` ones "not
-confirmed for this lounge - ask at the desk". Lead with the best `eligible` card and
+`match: confirmed` cards are on that lounge's official list or got in free on a PayWise visit;
+call `not_confirmed` ones "not confirmed for this lounge - ask at the desk". Pass on
+`last_visit.text` and its notes when present (e.g. "Refused on 2 Jan 2027"). Lead with the best `eligible` card and
 how to get in (`how_to_use`). Always state conditions: spend needed (`spend.text`), vouchers
 that must be claimed BEFORE travelling, guest charges. Say when the rule was verified
 (`verified_at`) and pass on any `warnings`. `unknown` means PayWise doesn't know yet - never
@@ -530,8 +531,10 @@ def get_lounge_access(
     source and when it was verified.
 
     With `airport`, also returns `airport_lounges`: the lounges there, each with the user's
-    cards ranked. `match` is confirmed (the lounge is on that card's official list),
-    not_confirmed (the card has lounge access but this lounge isn't on its list) or unknown.
+    cards ranked. `match` is confirmed (the lounge is on that card's official list, or the
+    card got in free on the latest PayWise visit), not_confirmed (the card has lounge access
+    but this lounge isn't on its list, or the latest visit was refused or charged) or
+    unknown. `last_visit` is that latest visit, if any.
 
     Args:
         travel_date: Date of travel as YYYY-MM-DD. Defaults to today. Spend-based cards
